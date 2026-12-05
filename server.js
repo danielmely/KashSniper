@@ -590,7 +590,7 @@ const adminStatus = (uid, seen) => { // what the admin sees next to each user
   const MIN = 60000;
   if (liveOn) return { key: ago <= 5 * MIN ? "online" : "live", liveOn, paperOn };
   if (paperOn) return { key: ago <= 5 * MIN ? "paper_on" : "paper_off", liveOn, paperOn };
-  return { key: ago >= 60 * MIN ? "offline" : "idle", liveOn, paperOn };
+  return { key: ago <= 5 * MIN ? "online" : "offline", liveOn, paperOn }; // nothing running: Online if they are in the app, otherwise Offline
 };
 const botNames = (uid) => { const o = {}; for (const b of liveBots(uid)) o[b.id] = b.label; return o; };
 const runningBots = (uid) => { // names of the bots this user has running: followed live bots (if armed) and their own paper bots that are switched on
