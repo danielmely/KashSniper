@@ -10,7 +10,7 @@ import * as users from "./users.js";
 import * as stripe from "./stripe.js";
 import * as apple from "./apple.js";
 import * as cal from "./calendar.js";
-import { createLive, loadLive } from "./live.js";
+import { createLive, loadLive, BUCKETS, bucketOf, hourET } from "./live.js";
 import fs from "fs";
 import { fileURLToPath } from "url";
 import path from "path";
@@ -947,10 +947,10 @@ async function reportFor(req) {
   if (show !== "live") if (uid) for (const id of Object.keys(botmod.PRESETS)) sets.push({ id, label: botmod.PRESETS[id].label || id, coin: assetFor(id), t: readTrades(users.isOwner(uid) ? id : ppId(uid, id)) });
   if (show !== "paper" && uid && users.hasKalshiKey(uid)) {
     let rows = []; try { rows = await liveFor(uid).settled(); } catch {}
-    const by = {}; for (const o of liveFor(uid).state.orders || []) if (o.filled > 0 && !by[o.ticker]) by[o.ticker] = o;
+    const by = {}; for (const o of liveFor(uid).state.orders || []) if (o.filled > 0 && !by[o.ticker]) by[o.ticker] = o; const ent = liveFor(uid).state.ent || {};
     const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
     const coinOf = (tk) => /^KXETH/.test(tk) ? "ETH" : /^KXSOL/.test(tk) ? "SOL" : /^KXXRP/.test(tk) ? "XRP" : /^KXDOGE/.test(tk) ? "DOGE" : /^KXBTC/.test(tk) ? "BTC" : "";
-    const t = rows.filter((r) => num(r.fees_paid_dollars) || num(r.realized_pnl_dollars) || num(r.total_traded_dollars)).map((r) => { const o = by[r.ticker], pnl = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars), cost = num(r.total_traded_dollars); return { t: Date.parse(r.last_updated_ts || r.settled_time) || 0, ticker: r.ticker, side: o ? o.side : "", minute: null, part: 0, contracts: o ? o.filled : null, entry: null, cost, pnl, ret: cost ? pnl / cost : 0, reason: "", result: pnl > 0 ? "won" : "lost", coinX: coinOf(r.ticker) }; });
+    const t = rows.filter((r) => num(r.fees_paid_dollars) || num(r.realized_pnl_dollars) || num(r.total_traded_dollars)).map((r) => { const o = by[r.ticker], pnl = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars), cost = num(r.total_traded_dollars); return { t: Date.parse(r.last_updated_ts || r.settled_time) || 0, ticker: r.ticker, side: o ? o.side : "", minute: null, part: 0, contracts: o ? o.filled : (ent[r.ticker] ? ent[r.ticker].n : null), entry: o && o.cost && o.filled ? Math.round(o.cost / o.filled) : (ent[r.ticker] ? ent[r.ticker].c : null), cost, pnl, ret: cost ? pnl / cost : 0, reason: "", result: pnl > 0 ? "won" : "lost", coinX: coinOf(r.ticker) }; });
     sets.push({ id: "live", label: "Live (real money)", coin: "", t });
   }
   for (const { id, label, coin: coin0, t: all } of sets) {
@@ -963,6 +963,16 @@ async function reportFor(req) {
       d.trades++; if (x.pnl > 0) d.wins++; d.pnl += x.pnl;
       out.trades.push({ ...x, id, label, coin: coin || x.coinX || "" });
     }
+  }
+  { // where the money is won and lost: by entry price (win rate vs the win rate needed to break even), by coin and by hour (US Eastern)
+    const toC = (e) => { const n = Number(e); return Number.isFinite(n) && n > 0 ? (n <= 1 ? n * 100 : n) : null; }, E = BUCKETS.map(([, , label]) => ({ label, n: 0, wins: 0, pnl: 0, sumEntry: 0 })), C = {}, H = {}; let noEntry = 0;
+    for (const x of out.trades) {
+      const c = toC(x.entry), b = c == null ? -1 : bucketOf(Math.round(c)); if (b >= 0) { const q = E[b]; q.n++; if (x.pnl > 0) q.wins++; q.pnl += x.pnl; q.sumEntry += c; } else noEntry++;
+      const cn = x.coin || ""; if (cn) { const q = C[cn] || (C[cn] = { label: cn, n: 0, wins: 0, pnl: 0 }); q.n++; if (x.pnl > 0) q.wins++; q.pnl += x.pnl; }
+      if (x.t) { const h = hourET(x.t), q = H[h] || (H[h] = { label: h, n: 0, wins: 0, pnl: 0 }); q.n++; if (x.pnl > 0) q.wins++; q.pnl += x.pnl; }
+    }
+    const rd = (q) => ({ ...q, pnl: Math.round(q.pnl * 100) / 100 });
+    out.edge = { buckets: E.filter((q) => q.n).map((q) => ({ ...rd(q), avgEntry: q.sumEntry / q.n })), noEntry, byCoin: Object.values(C).map(rd).sort((a, b) => a.pnl - b.pnl), byHour: Object.values(H).map(rd).sort((a, b) => a.label - b.label) };
   }
   out.show = show; out.liveNeedsKey = show !== "paper" && !(uid && users.hasKalshiKey(uid));
   out.daily = Object.values(dmap).sort((a, b) => a.date.localeCompare(b.date) || a.id.localeCompare(b.id));
