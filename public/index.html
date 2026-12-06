@@ -157,7 +157,7 @@ button,input,select,textarea{font-family:inherit}
 .top h1.logo{grid-row:1!important;grid-column:1/-1!important;margin:0!important;align-items:center}.top .brand .lgi{margin:0!important}.top .menub{position:relative;z-index:2;grid-row:1!important;grid-column:1!important;align-self:center}.top{padding:0 0 4px!important;margin-bottom:10px!important}
 .upd{text-align:center;color:var(--mut);margin:0 0 6px;min-height:0;font-size:12px}.upd:empty{display:none}#ptrBar{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 8px);transform:translate(-50%,-70px);z-index:19000;background:var(--card,#1c1f23);color:var(--tx);border:1px solid var(--bd);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .15s;pointer-events:none}#ptrBar.on{transform:translate(-50%,0)}
 </style>
-</head><body><div id="splash" aria-hidden="true"><div class="spw"><img class="spg" src="/logo.png?v=2" alt=""><img class="spc" id="spc" src="/logo.png?v=2" alt=""></div><div id="spp">0%</div></div>
+<script>try{if(localStorage.getItem("kc_sweep_load"))window.__swHold=1}catch(e){}</script></head><body><div id="splash" aria-hidden="true"><div class="spw"><img class="spg" src="/logo.png?v=2" alt=""><img class="spc" id="spc" src="/logo.png?v=2" alt=""></div><div id="spp">0%</div></div>
 <script>
 // Startup preloader: the logo fills with green as the things the app needs are really ready. Fetches started here are reused by the app (pfetch) so nothing is requested twice.
 window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window.__pre[k]=null;if(Date.now()-p._t<25000)return p.catch(function(){return fetch(u,o)})}return fetch(u,o)};window.preGo=function(k,u,o){var p=fetch(u,o);p._t=Date.now();window.__pre[k]=p;return p};
@@ -175,7 +175,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
  function paint(){var v=Math.min(100,Math.round(shown));c.style.clipPath='inset('+(100-shown)+'% 0 0 0)';pp.textContent=v+'%'}
  function step(){if(fin)return;var real=done/T.length*100;if(Date.now()-t0>7000)real=100;
   shown=Math.min(real,shown+Math.max(2.2,(real-shown)*0.2));paint();
-  if(shown>=99.9&&real>=100&&Date.now()-t0>500){fin=true;shown=100;paint();window.__splashMs=Date.now()-t0;try{performance.mark('splash-done')}catch(e){}setTimeout(function(){sp.classList.add('off');setTimeout(function(){sp.remove()},600)},250);setTimeout(bg,500);return}
+  if(shown>=99.9&&real>=100&&Date.now()-t0>500&&!(window.__swHold&&Date.now()-t0<20000)){fin=true;shown=100;paint();window.__splashMs=Date.now()-t0;try{performance.mark('splash-done')}catch(e){}setTimeout(function(){sp.classList.add('off');setTimeout(function(){sp.remove()},600)},250);setTimeout(bg,500);return}
   requestAnimationFrame(step)}
  function bg(){ // quiet warm-up of the pages people open next (not Calendar); each first open reuses these
   preGo('charts','/api/charts');if(tok){preGo('lb','/api/leaderboard',{headers:H});preGo('chat','/api/chat/rooms',{headers:H});try{if(localStorage.getItem('kc_owner')==='1')preGo('adm','/api/admin/users',{headers:H})}catch(e){}}}
@@ -782,7 +782,7 @@ function sweepLoad(){let x=null;try{x=JSON.parse(localStorage.getItem('kc_sweep_
  CFG.tCoin=t.coin||'BTC';CFG.tDays=t.days||365;CFG.tAmt=t.amount||100;CFG.tKinds=(t.kinds||[]).slice();CFG.tMins=(t.minutes||[4]).slice();CFG.tPct=t.pct||5;
  CFG.tA={tpAbs:t.tpAbs,sizing:t.sizing||'',sides:t.sides,sizeMode:t.sizeMode,fixed:t.fixed,maxBet:t.maxBet,slip:t.slip,sl:t.sl||0,dayStop:t.dayStop||0,ddStop:t.ddStop||0,hrFrom:t.hrFrom,hrTo:t.hrTo,kp:JSON.parse(JSON.stringify(t.kp||{})),stack:{...(t.stack||{on:false})},tp:t.tp===undefined?null:t.tp};saveCfg();closePresets();openCustom();$('tAmt').value=CFG.tAmt;tControls();tAdv();tHist();tGo(0);$('csheet').scrollTo(0,0);cmToast(x.t?'Loaded: '+(x.label||'strategy')+'. Review it, then tap Save bot at the bottom to keep it.':'Loaded: '+x.coin+' '+(x.label||x.kind)+', '+x.min+' min left. Tap Save bot at the bottom to keep it.')}
 const KINDS_OK=['favorite','longshot','trend','gap','flip','cheap'];
-try{if(localStorage.getItem('kc_sweep_load')){let n=0;const iv=setInterval(()=>{n++;if(n>150){clearInterval(iv);return}if(document.getElementById('splash')||!document.getElementById('csheet')||typeof openCustom!=='function')return;clearInterval(iv);sweepLoad()},100)}}catch(e){}
+try{if(localStorage.getItem('kc_sweep_load')){let n=0;const iv=setInterval(()=>{n++;if(n>150){clearInterval(iv);window.__swHold=0;return}if(!document.getElementById('csheet')||typeof openCustom!=='function')return;clearInterval(iv);try{sweepLoad()}finally{window.__swHold=0}},100)}}catch(e){}
 function savedToTester(id){const m=S.bots[id]&&S.bots[id].meta;if(!m)return;const t=m.tester;
  CFG.tCoin=t.coin||'BTC';CFG.tDays=t.days||30;CFG.tAmt=t.amount||100;CFG.tKinds=(t.kinds||[]).slice();CFG.tMins=(t.minutes||[4]).slice();CFG.tPct=t.pct||5;
  CFG.tA={tpAbs:t.tpAbs,sizing:t.sizing||'',mgMult:t.mgMult,mgMax:t.mgMax,kFrac:t.kFrac,sides:t.sides,sizeMode:t.sizeMode,fixed:t.fixed,maxBet:t.maxBet,slip:t.slip,sl:t.sl||0,dayStop:t.dayStop||0,ddStop:t.ddStop||0,hrFrom:t.hrFrom,hrTo:t.hrTo,kp:JSON.parse(JSON.stringify(t.kp||{})),stack:{...(t.stack||{on:false})}};
