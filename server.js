@@ -578,6 +578,17 @@ function liveFor(uid) {
   return c;
 }
 for (const uid of users.allUserIds()) liveFor(uid); // bring back everyone's saved real-bot state after a restart
+import { createCopy } from "./copy.js";
+const copyT = createCopy({ liveFor }); copyT.start();
+const cw = (fn) => async (req, res) => { try { res.json(await fn(req)); } catch (e) { res.status(400).json({ error: String(e.message || e) }); } };
+app.get("/api/admin/copy", users.requireOwner, cw((req) => copyT.state(req.uid)));
+app.post("/api/admin/copy/follow", users.requireOwner, cw(async (req) => { await copyT.follow(req.uid, (req.body || {}).nick); return copyT.state(req.uid); }));
+app.post("/api/admin/copy/unfollow", users.requireOwner, cw((req) => { copyT.unfollow(req.uid, (req.body || {}).nick); return copyT.state(req.uid); }));
+app.post("/api/admin/copy/config", users.requireOwner, cw((req) => { copyT.config(req.uid, (req.body || {}).nick, req.body || {}); return copyT.state(req.uid); }));
+app.post("/api/admin/copy/on", users.requireOwner, cw((req) => { copyT.setOn(req.uid, (req.body || {}).on); return copyT.state(req.uid); }));
+app.post("/api/admin/copy/refresh", users.requireOwner, cw(async (req) => { await copyT.refresh(req.uid, (req.body || {}).nick); return copyT.state(req.uid); }));
+app.get("/api/admin/copy/probe", users.requireOwner, cw((req) => copyT.probe(String(req.query.nick || ""))));
+
 const liveBots = (uid) => [
   ...Object.keys(botmod.PRESETS).map((id) => ({ id, label: botmod.PRESETS[id].label || id, coin: assetFor(id) })),
   ...(uid ? [{ id: ensureCustom(uid), label: "My Custom bot", coin: assetFor(customIid(uid)) }, ...saved.filter((m) => savedOwned(m, uid)).map((m) => ({ id: m.id, label: "Saved: " + m.name, coin: assetFor(m.id) }))] : []), // everyone may follow their own Custom and saved bots; arming still needs a subscription

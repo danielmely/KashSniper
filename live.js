@@ -104,8 +104,25 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
       const b = bucketOf(Math.round(o.cost / o.filled)); if (b < 0) continue; const p = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars); v[b].n++; if (p > 0) v[b].wins++; v[b].pnl += p; }
     edgeCache = { t: now(), v }; return v;
   }
+  // Copy trading helpers: the market's live prices, and selling out of a position the account holds (V2: selling YES = an "ask" at the YES price; selling NO = a "bid" at 100 minus the NO price).
+  async function marketNow(ticker) {
+    const mk = ((await api.get("/markets/" + encodeURIComponent(ticker))) || {}).market || {};
+    return { yesAsk: cn(mk.yes_ask_dollars), noAsk: cn(mk.no_ask_dollars), yesBid: cn(mk.yes_bid_dollars), noBid: cn(mk.no_bid_dollars), close: Date.parse(mk.close_time || mk.expiration_time) || null, status: mk.status };
+  }
+  async function sellOut({ ticker, side, tag = "copy" }) {
+    if (!S.armed || !S.copyOn) return { skipped: "copy trading is off" };
+    const pos = ((await api.get("/portfolio/positions?ticker=" + encodeURIComponent(ticker) + "&limit=5")) || {}).market_positions || [], p0 = pos.find((p) => p.ticker === ticker);
+    const n = p0 ? Number(p0.position_fp ?? p0.position) : 0; if (!Number.isFinite(n) || !n) return { skipped: "nothing held" };
+    const held = n > 0 ? "yes" : "no", count = Math.abs(Math.floor(n)); if (held !== side) return { skipped: "holding the other side" };
+    const mk = await marketNow(ticker), bid = side === "yes" ? mk.yesBid : mk.noBid; if (bid == null) return { skipped: "no bid to sell into" };
+    const slip = clamp(S.slip, 1, 5, 2), floor = Math.max(1, bid - slip), yesPrice = side === "yes" ? floor : 100 - floor;
+    const body = { ticker, client_order_id: `kc_${tag}_x_${ticker}_${side}_${Date.now()}`.slice(0, 64), side: side === "yes" ? "ask" : "bid", count: String(count), price: (yesPrice / 100).toFixed(2), time_in_force: "immediate_or_cancel", self_trade_prevention_type: "taker_at_cross" };
+    const o = (await api.post("/portfolio/events/orders", body)) || {}, filled = Number(o.fill_count) || 0;
+    ev(`Copy exit: sold ${filled}/${count} ${side.toUpperCase()} on ${ticker} near ${bid}¢ (the followed trader sold).`); save();
+    return { sold: filled, wanted: count };
+  }
   async function onEntry(botId, e) { // e: {ticker, side, ask, tier, close}
-    if (!S.armed || !S.botIds.includes(botId)) return { skipped: "not armed for this bot" };
+    if (!S.armed || !(S.botIds.includes(botId) || (S.copyOn && String(botId).startsWith("copy:")))) return { skipped: "not armed for this bot" };
     if (S.endAfter) return { skipped: "ending session" }; // finishing the trades already open, no new ones
     const nb = newsBlocked(); if (nb) { if (S.newsNote !== nb) { S.newsNote = nb; ev("Skipped: " + nb + "."); } return { skipped: "news day" }; }
     if (!entitled()) return disarm("your subscription is not active"), { skipped: "no subscription" };
@@ -122,7 +139,9 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
       if (loss >= S.dailyLossLimit * 100) return disarm(`daily loss limit reached ($${(loss / 100).toFixed(2)} down today)`), { skipped: "daily loss limit" };
       const slip = clamp(S.slip, 1, 5, 2), limit = Math.min(99, Math.round(e.ask) + slip);
       let cap = S.perBetCap * 100;
-      if (S.sizing === "martingale" || S.sizing === "kelly") {
+      if (e.capUsd > 0) cap = Math.min(e.capUsd * 100, HARD.perBetCap * 100); // copy trading: a fixed dollar amount, never above the platform per-bet ceiling
+      else if (e.capPct > 0) cap = Math.min(snap.balance * e.capPct / 100, HARD.perBetCap * 100); // or a percentage of the balance
+      else if (S.sizing === "martingale" || S.sizing === "kelly") {
         const rc = recordOf(botId);
         if (S.sizing === "martingale") cap = Math.min(cap * Math.pow(clamp(S.mgMult, 1.1, 5, 2), Math.min(rc.streak, Math.round(clamp(S.mgMax, 1, 10, 4)))), HARD.perBetCap * 100); // bigger after each loss in a row, never above the platform ceiling
         else { const unit = limit / 100, pw = (rc.w + unit * 30) / (rc.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return { skipped: "Kelly sees no edge" }; cap = Math.min(cap, snap.balance * Math.min(1, f * clamp(S.kFrac, 0.05, 1, 0.25))); } // Kelly never goes above your per-bet cap
@@ -259,7 +278,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     if (snap.open <= 0) disarm("session ended after the open trade finished");
   }
   async function view() {
-    const o = { sizing: S.sizing || "", mgMult: S.mgMult || 2, mgMax: S.mgMax || 4, kFrac: S.kFrac || 0.25, armed: S.armed, botId: S.botId, botIds: S.botIds, endAfter: !!S.endAfter, stopNote: S.stopNote || null, perBetCap: S.perBetCap, slip: clamp(S.slip, 1, 5, 2), needEdge: !!S.needEdge, skipCoins: S.skipCoins || [], skipHours: S.skipHours || [], missStats: S.mstat || null, dailyLossLimit: S.dailyLossLimit, maxOpen: S.maxOpen, hard: HARD, keySet: !!getKeySet(), orders: S.orders.slice(0, 20), openTrades: S.orders.filter((x) => x.filled > 0 && x.close && x.close > now() - 20000).slice(0, 6).map((x) => ({ ticker: x.ticker, side: x.side, bot: x.bot, filled: x.filled, cost: x.cost, close: x.close })), events: S.events.slice(0, 60), balance: null, openCost: null, todayPnl: null };
+    const o = { copyOn: !!S.copyOn, sizing: S.sizing || "", mgMult: S.mgMult || 2, mgMax: S.mgMax || 4, kFrac: S.kFrac || 0.25, armed: S.armed, botId: S.botId, botIds: S.botIds, endAfter: !!S.endAfter, stopNote: S.stopNote || null, perBetCap: S.perBetCap, slip: clamp(S.slip, 1, 5, 2), needEdge: !!S.needEdge, skipCoins: S.skipCoins || [], skipHours: S.skipHours || [], missStats: S.mstat || null, dailyLossLimit: S.dailyLossLimit, maxOpen: S.maxOpen, hard: HARD, keySet: !!getKeySet(), orders: S.orders.slice(0, 20), openTrades: S.orders.filter((x) => x.filled > 0 && x.close && x.close > now() - 20000).slice(0, 6).map((x) => ({ ticker: x.ticker, side: x.side, bot: x.bot, filled: x.filled, cost: x.cost, close: x.close })), events: S.events.slice(0, 60), balance: null, openCost: null, todayPnl: null };
     if (o.keySet) try { const { snap, stale } = await cachedSnapshot(); if (stale) o.stale = true; o.balance = snap.balance / 100; o.openCost = snap.open / 100; if (S.day && S.day.key === dayKey(now())) o.todayPnl = (snap.equity - S.day.equity0) / 100; } catch (e) { o.error = String(e.message || e).slice(0, 140); }
     if (o.keySet && !o.error) { try { const p = await pnl(); if (p && Number.isFinite(p.day)) o.todayPnl = p.day; } catch {} } // Today = what settled today, the same number the menu shows
     if (o.keySet && !o.error && rowsCache) { // the five most recent bets that finished today (US Eastern day), newest first
@@ -283,5 +302,5 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
   }
   let rowsCache = null;
   async function settled() { await pnl(); return rowsCache || []; } // every market the account has traded, with realized P&L and fees
-  return { onEntry, config, arm, kill, view, disarm, pnl, settled, endAfter, tick, warm, openCents: () => (snapCache ? snapCache.snap.open : 0), state: S };
+  return { onEntry, marketNow, sellOut, setCopy(v) { S.copyOn = !!v; save(); }, config, arm, kill, view, disarm, pnl, settled, endAfter, tick, warm, openCents: () => (snapCache ? snapCache.snap.open : 0), state: S };
 }
