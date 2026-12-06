@@ -126,7 +126,7 @@ export function backtest(samples, opts = {}) {
   const cov = { eligible: all.length, markets: win.length, oldest: all.length ? all[0].close * 1000 : null, newest: all.length ? all[all.length - 1].close * 1000 : null };
   cov.spanDays = cov.oldest ? Math.max(0, (Math.min(now, cov.newest) - Math.max(cov.oldest, from * 1000)) / (DAY * 1000)) : 0;
   const per = Object.fromEntries(kinds.map((k) => [k, { kind: k, label: KINDS[k].label, trades: 0, wins: 0, pnl: 0, staked: 0 }]));
-  let bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
+  let winPnl = 0, bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
   const sz = {}, tiers = []; for (const kd of kinds) { tiers.push({ kd, oo: o, pct: o.pct }); if (kd === "trend" && o.stack.on) tiers.push({ kd, oo: { ...o, kp: { ...o.kp, trend: { ...o.kp.trend, z: o.stack.z } } }, pct: o.stack.pct }); }
   for (const s of win) {
     const dk = Math.floor(s.close / DAY); if (dk !== dayKey) { dayKey = dk; dayStart = bal; dayPeak = bal; halted = false; }
@@ -151,7 +151,7 @@ export function backtest(samples, opts = {}) {
       if (n < 1) continue; // stake smaller than one contract
       if (o.slUsd > 0 && ctx) { const slc = Math.max(1, Math.round(o.slUsd * 100 / n)), r2 = settle(s, ctx.k, ctx.side, ctx.tp, o.sl > 0 ? Math.min(o.sl, slc) : slc, o.slip, o.tpAbs, ctx.rsi); if (r2) r = r2; } // dollar stop: sell once this bet has lost this many dollars in total
       const pnl = n * r.pnl / 100, used = n * unit;
-      bal += pnl; trades++; staked += used; if (r.win) wins++;
+      bal += pnl; trades++; staked += used; if (r.win) { wins++; winPnl += pnl; }
       st.n++; if (r.win) { st.w++; st.streak = 0; } else st.streak++;
       const e = per[kd]; e.trades++; e.pnl += pnl; e.staked += used; if (r.win) e.wins++;
       if (bal > peak) peak = bal; maxDd = Math.max(maxDd, peak ? (peak - bal) / peak : 0);
@@ -162,5 +162,5 @@ export function backtest(samples, opts = {}) {
     }
   }
   const step = Math.max(1, Math.ceil(curve.length / 160)), cv = curve.filter((_, i) => i % step === 0 || i === curve.length - 1);
-  return { news: opts.skipDay ? { skippedMarkets: newsSkipped, newsDays: newsDays.size } : null, days, amount, minutes: minutes[0], minutesList: minutes, pct: o.pct, opts: o, haltDays, kinds, coverage: cov, start: amount, end: bal, pnl: bal - amount, ret: (bal - amount) / amount, trades, winRate: trades ? wins / trades : null, avgBet: trades ? staked / trades : null, maxDrawdown: maxDd, perKind: kinds.map((k) => ({ ...per[k], winRate: per[k].trades ? per[k].wins / per[k].trades : null })), curve: cv };
+  return { news: opts.skipDay ? { skippedMarkets: newsSkipped, newsDays: newsDays.size } : null, days, amount, minutes: minutes[0], minutesList: minutes, pct: o.pct, opts: o, haltDays, kinds, coverage: cov, start: amount, end: bal, pnl: bal - amount, ret: (bal - amount) / amount, trades, winRate: trades ? wins / trades : null, avgBet: trades ? staked / trades : null, avgWin: wins ? winPnl / wins : null, maxDrawdown: maxDd, perKind: kinds.map((k) => ({ ...per[k], winRate: per[k].trades ? per[k].wins / per[k].trades : null })), curve: cv };
 }
