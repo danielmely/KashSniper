@@ -11,10 +11,12 @@ export const KINDS = {
   trend: { label: "Trend", desc: "Bet the side Bitcoin is already on, only when it is well clear of the target." },
   gap: { label: "Value gap", desc: "Bet only when a Bitcoin fair-value model says the price is at least 8¢ too low." },
   cheap: { label: "Cheap + momentum", desc: "Buy the cheap side (40¢ or less) only when Bitcoin is already moving toward it and is not too far from the target." },
+  dip: { label: "Price dip buy", desc: "Buy a chosen side (YES by default) whenever its price is in a low band, e.g. 30-50¢, and sell when it recovers (set the sell price)." },
+  panic: { label: "Panic fade", desc: "When the price jumps or drops sharply in a minute, bet against the move and sell when it gives that move back." },
   rsi: { label: "RSI pullback", desc: "Buy YES when the 1-minute RSI crosses above 50 and the 5-minute RSI is 60 or more (NO is the mirror). Sells if the 1-minute RSI turns back against you." },
   flip: { label: "Quick flip", desc: "Buy a near 50/50 side and sell as soon as it gains 6¢." },
 };
-export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
+export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
 const sideP = (y, side) => (side === "yes" ? y : 100 - y);
 function pick(kind, s, k, o) {
   const y = s.p[k]; if (y === MISSING) return null;
@@ -28,6 +30,12 @@ function pick(kind, s, k, o) {
     const mz = momZ(s.b[k], s.b[k + L], vol, L), ctx = ctxOf(s.b[k], s.tg, vol, k); if (mz === null || !ctx || Math.abs(ctx.d) > q.near) return null;
     const dog = y >= 50 ? "no" : "yes", sp = sideP(y, dog); if (!ok(dog) || !inb(sp)) return null;
     return (dog === "yes" ? mz : -mz) >= q.mz ? { side: dog } : null;
+  }
+  if (kind === "dip") { for (const side of ["yes", "no"]) { const sp = sideP(y, side); if (ok(side) && inb(sp)) return { side }; } return null; } // first allowed side whose price is in the band (YES first)
+  if (kind === "panic") { // the price moved sharply over the last `win` minutes: bet the other way and aim to win back what it moved
+    const w = Math.round(q.win), prev = s.p[k + w]; if (prev === undefined || prev === MISSING) return null;
+    const d = y - prev; if (Math.abs(d) < q.thr) return null; const side = d < 0 ? "yes" : "no";
+    return ok(side) && inb(sideP(y, side)) ? { side, tp: Math.round(Math.abs(d)) } : null;
   }
   if (kind === "rsi") { // RSI crossing, on closed one-minute and five-minute candles built from the stored index prices
     const r1 = rsiAt(s.b, k, q.p, 1), r0 = rsiAt(s.b, k + 1, q.p, 1), r5 = rsiAt(s.b, k, q.p5, 5); if (r1 === null || r0 === null || r5 === null) return null;
@@ -71,7 +79,7 @@ const clamp = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Mat
 export function normalize(o = {}) {
   const kinds = (o.kinds || []).filter((k) => KINDS[k]);
   const mins = [].concat(o.minutes ?? 4).map((x) => Math.round(clamp(x, 1, 14, 4))); const minutes = [...new Set(mins)].sort((a, b) => b - a).slice(0, 10);
-  const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "rsi") { kp[k].p = Math.round(clamp(kp[k].p, 2, 30, 14)); kp[k].p5 = Math.round(clamp(kp[k].p5, 2, 30, 4)); kp[k].c5 = clamp(kp[k].c5, 50, 95, 60); kp[k].x1 = clamp(kp[k].x1, 5, 50, 45); kp[k].spread = clamp(kp[k].spread, 0, 50, 3); kp[k].maxPos = Math.round(clamp(kp[k].maxPos, 1, 50, 3)); } if (k === "cheap") { kp[k].mom = Math.round(clamp(kp[k].mom, 1, 6, 2)); kp[k].mz = clamp(kp[k].mz, 0, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.2, 5, 1.5); } if (k === "trend") kp[k].z = clamp(kp[k].z, 0.1, 10, DEF[k].z); kp[k].lo = clamp(kp[k].lo, 1, 99, DEF[k].lo); kp[k].hi = clamp(kp[k].hi, 1, 99, DEF[k].hi); }
+  const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "panic") { kp[k].thr = clamp(kp[k].thr, 1, 50, 5); kp[k].win = Math.round(clamp(kp[k].win, 1, 5, 1)); } if (k === "rsi") { kp[k].p = Math.round(clamp(kp[k].p, 2, 30, 14)); kp[k].p5 = Math.round(clamp(kp[k].p5, 2, 30, 4)); kp[k].c5 = clamp(kp[k].c5, 50, 95, 60); kp[k].x1 = clamp(kp[k].x1, 5, 50, 45); kp[k].spread = clamp(kp[k].spread, 0, 50, 3); kp[k].maxPos = Math.round(clamp(kp[k].maxPos, 1, 50, 3)); } if (k === "cheap") { kp[k].mom = Math.round(clamp(kp[k].mom, 1, 6, 2)); kp[k].mz = clamp(kp[k].mz, 0, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.2, 5, 1.5); } if (k === "trend") kp[k].z = clamp(kp[k].z, 0.1, 10, DEF[k].z); kp[k].lo = clamp(kp[k].lo, 1, 99, DEF[k].lo); kp[k].hi = clamp(kp[k].hi, 1, 99, DEF[k].hi); }
   return {
     days: Math.round(clamp(o.days, 1, 365, 30)), amount: clamp(o.amount, 1, 1e7, 100), kinds, minutes, kp,
     sides: ["yes", "no"].includes(o.sides) ? o.sides : "both",

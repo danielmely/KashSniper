@@ -106,6 +106,7 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     note(now, `Bought ${contracts} ${plan.side.toUpperCase()} at ${ask}¢ (part ${j + 1}, ${plan.minutes - j} min left).`);
   }
 
+  const yesH = []; // the yes price about every 5 s for a few minutes, for the Panic fade bet
   const spotH = []; // index price about every 10 s for the last ~80 min (lost on a restart: RSI bets wait until it has refilled)
   const closeAt = (tt) => { for (let i = spotH.length - 1; i >= 0; i--) if (spotH[i][0] <= tt) return tt - spotH[i][0] <= 90000 ? spotH[i][1] : null; return null; };
   function rsiNow(now, period, stepMin, back = 0) { // RSI of the closed candles only: each close is the price at the last candle boundary
@@ -127,6 +128,7 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     }
     if (!mkt) return;
     if (mkt.spot > 0 && (!spotH.length || now - spotH[spotH.length - 1][0] >= 10000)) { spotH.push([now, mkt.spot]); while (spotH.length && now - spotH[0][0] > 5000000) spotH.shift(); } // a few minutes of index prices, for the Cheap + momentum bet
+    if (mkt.yesAsk > 0 && mkt.noAsk > 0 && (!yesH.length || now - yesH[yesH.length - 1][0] >= 5000)) { yesH.push([now, mkt.ticker, (mkt.yesAsk + 100 - mkt.noAsk) / 2]); while (yesH.length && now - yesH[0][0] > 600000) yesH.shift(); }
     const left = (mkt.close - now) / 1000;
     // 2. take profit / stop loss on this market's open positions
     if (left > 5) for (const lot of [...S.lots]) {
@@ -168,6 +170,12 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     if (kind === "favorite") return ok(fav) && inb(spOf(fav)) ? { side: fav } : null;
     if (kind === "longshot") return ok(dog) && inb(spOf(dog)) ? { side: dog } : null;
     if (kind === "flip") return ok(fav) && inb(spOf(fav)) ? { side: fav, tp: q.tp } : null;
+    if (kind === "dip") { for (const side of ["yes", "no"]) if (ok(side) && inb(spOf(side))) return { side }; return null; }
+    if (kind === "panic") {
+      const w = Math.round(q.win || 1) * 60000, tt = Date.now(), pv = [...yesH].reverse().find((x) => x[1] === mkt.ticker && x[0] <= tt - w + 8000 && x[0] >= tt - w - 45000); if (!pv) return null;
+      const d = (ya + 100 - na) / 2 - pv[2]; if (Math.abs(d) < q.thr) return null; const side = d < 0 ? "yes" : "no";
+      return ok(side) && inb(spOf(side)) ? { side, tp: Math.round(Math.abs(d)) } : null;
+    }
     if (kind === "rsi") {
       if (ya + na - 100 > q.spread || S.lots.length >= q.maxPos) return null; // spread too wide, or already holding the most positions allowed
       const r1 = rsiNow(Date.now(), q.p, 1), r0 = rsiNow(Date.now(), q.p, 1, 1), r5 = rsiNow(Date.now(), q.p5, 5); if (r1 === null || r0 === null || r5 === null) return null;

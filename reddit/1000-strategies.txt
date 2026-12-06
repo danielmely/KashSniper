@@ -1,0 +1,27 @@
+1000 Strategies
+
+Over the weekend we generated 1,000 distinct trading strategies, fed them into our backtest engine, and ran every one of them against Kalshi's 15-minute BTC market series (KXBTC15M) over the last 30 days. Each strategy executes across roughly 2,900 individual markets in the window. That is 2.9 million simulated strategy-market pairings. Methodology: fills simulated against historical candle data at mid, no fees/slippage modeled, $10k notional per strategy, 30-day window ending 2026-04-20.
+
+Here is what the numbers say, and how we would use them if we were trading these books tomorrow.
+
+The first finding floored us. We built a custom archetype called time_decay_pivot: buy NO in the final 30 minutes to 2 hours of a market's life if price is already above 0.60 to 0.70. The logic seemed reasonable. Markets that have run up should mean-revert. Surely some parameterization of that idea would work.
+
+Zero of 80 variants made money. Not a single one. Mean loss: -$2,258 per strategy. Every threshold combination, every size, every time window, all underwater. Sharpe ratios of -7 to -10 across the board.
+
+On 15-minute BTC markets, once a book is above 0.60 with an hour left, it is not reverting. The post-move drift is real and it is in the direction the market is already heading. Fighting that drift is not a strategy. It is a subscription to losses.
+
+The inverse surprise was almost as clean. panic_fade, fade the extreme move, lean against short-term momentum, was profitable on all 150 variants we tested. Mean ROI +9.95%. Best clusters were panic_threshold of 0.03 to 0.10 paired with any fade_size.
+
+For 15-min BTC, volatility-reversion is the most reliable edge. Every way we parameterized it, it worked.
+
+Every single one is a variant of "buy YES when the market is cheap, sell when it comes back." The winner was custom_price_buy050_sell070: buy when price dips to 0.50, sell at 0.70. +56.6% over 30 days on a $10k notional, 5,284 trades, Sharpe 9.46.
+
+Volume-gating, spread-gating, compound 3-predicate rules, all basically tied the simple price_threshold at the same thresholds. Adding conditions did not improve returns. It just filtered more trades.
+
+Takeaway: on thin 15-min books, the simplest strategy that works is the one that works best. Stop over-engineering.
+
+1. On KXBTC15M, buy YES cheap and sell on recovery. All day.
+2. Fade the panic. The book loves to reprice.
+3. Do not buy NO late. You are fighting drift.
+4. Complexity does not pay. The simplest price_threshold variants were top-of-leaderboard.
+5. Size matters. 7 of the top 10 used size=100 or higher.

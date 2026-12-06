@@ -42,4 +42,36 @@ export const POSTS = [
       "It checks once a minute, not every 30 seconds.",
     ],
   },
+  {
+    id: "1000-strategies", title: "1000 Strategies", file: "reddit/1000-strategies.txt",
+    summary: "A backtest of 1,000 strategies on 15-minute BTC markets. Winners: buy YES when it is cheap and sell when it recovers (best: buy at 50¢, sell at 70¢), and fade sharp price moves. Losers: buying NO into a market that has already run up. Their test used mid prices with no fees or slippage, so treat the profit claims with caution.",
+    bots: [
+      {
+        name: "Buy YES at 50¢, sell at 70¢", summary: "The post's winner: buy YES when its price dips to 50¢ or lower, sell at 70¢, otherwise hold to the end.",
+        tester: { coin: "BTC", days: 365, amount: 100, kinds: ["dip"], minutes: [14, 13, 12, 11, 10, 9, 8, 7, 6, 5], pct: 5, sides: "yes", sizeMode: "fixed", fixed: 5, maxBet: 250, slip: 2, tp: null, tpAbs: 70, sl: 0, dayStop: 0, ddStop: 0, hrFrom: null, hrTo: null, kp: { dip: { lo: 30, hi: 50 } }, stack: { on: false }, sizing: "" },
+        rules: [
+          ["Buy YES when the price dips to 0.50", "Price dip buy on YES only: buys when YES is 50¢ or lower. The post gives no lower limit, so I used 30¢ to avoid buying near-hopeless YES. Change it in Fine-tuning."],
+          ["Sell at 0.70", "Sells when YES reaches 70¢, otherwise holds to settlement."],
+          ["Never buy NO late / NO into a run-up", "YES only, so it never buys NO."],
+          ["Simple beats complicated", "No extra filters (no volume, spread or momentum conditions)."],
+          ["Size matters (size 100 or more)", "Not copied: their size 100 was on a $10,000 test. Here it is a fixed $5 a bet; raise it as you gain confidence."],
+        ],
+      },
+      {
+        name: "Fade the panic", summary: "Bets against a sharp one-minute price move (5¢ or more) and sells when it gives back that move.",
+        tester: { coin: "BTC", days: 365, amount: 100, kinds: ["panic"], minutes: [14, 13, 12, 11, 10, 9, 8, 7, 6, 5], pct: 5, sides: "both", sizeMode: "fixed", fixed: 5, maxBet: 250, slip: 2, tp: null, tpAbs: 0, sl: 0, dayStop: 0, ddStop: 0, hrFrom: null, hrTo: null, kp: { panic: { lo: 10, hi: 90, thr: 5, win: 1 } }, stack: { on: false }, sizing: "" },
+        rules: [
+          ["Fade the extreme move, lean against short-term momentum", "If the price dropped sharply it buys YES, if it jumped sharply it buys NO."],
+          ["Panic threshold 0.03 to 0.10", "A move of at least 5¢ in a minute (the middle of their best range). Adjust it between 3 and 10."],
+          ["The book reprices", "Sells when the price wins back the move it just made. The post does not give an exit, so this is my choice."],
+        ],
+      },
+    ],
+    gaps: [
+      "Their test used mid-price fills with no fees and no slippage. Real fills pay the spread and Kalshi's fee on every trade, which hits a strategy with 5,000 trades a month very hard. KashCow's tester includes both, so expect much smaller numbers than +56.6%.",
+      "The post does not say exactly how \"panic\" or the exit is defined, so the Fade the panic bot is my reading of it.",
+      "Their \"final 30 minutes to 2 hours\" finding does not fit a 15-minute market, so I applied it as a general rule: no NO bets into a run-up.",
+      "Their results cover one 30-day window ending 2026-04-20. Run it over a full year in the tester before trusting it.",
+    ],
+  },
 ];

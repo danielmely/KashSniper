@@ -3,8 +3,9 @@
 <a href="/" style="color:#8b96a5;text-decoration:none">← Back</a><h3 style="margin:6px 0 8px">Reddit strategies</h3><div id="o" class="m">Loading…</div>
 <script>
 const t=()=>{try{return localStorage.getItem('kc_session')||''}catch(e){return ''}},H={Authorization:'Bearer '+t()},E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-let P=[];
-function use(i){try{localStorage.setItem('kc_sweep_load',JSON.stringify({t:P[i].tester,label:P[i].title}))}catch(e){}location.href='/'}
-(async()=>{try{const r=await fetch('/api/admin/reddit',{headers:H});if(!r.ok){document.getElementById('o').textContent='Owner only.';return}P=await r.json();
-document.getElementById('o').innerHTML=P.map((p,i)=>'<div class="c"><b style="font-size:16px">'+E(p.title)+'</b><div style="margin:6px 0">'+E(p.summary)+'</div>'+p.rules.map(x=>'<div class="r"><b>'+E(x[0])+'</b><div class="m">Bot: '+E(x[1])+'</div></div>').join('')+'<div class="m" style="margin-top:8px"><b>Not matched exactly</b></div>'+p.gaps.map(g=>'<div class="m" style="margin-top:4px">• '+E(g)+'</div>').join('')+'<button onclick="use('+i+')">Open as custom bot ›</button><details><summary>Original post</summary><pre>'+E(p.text)+'</pre></details></div>').join('')||'No posts yet.'}catch(e){document.getElementById('o').textContent='Owner only.'}})();
+let P=[],BL=[];
+function use(i){try{localStorage.setItem('kc_sweep_load',JSON.stringify({t:BL[i].tester,label:BL[i].label}))}catch(e){}location.href='/'}
+(async()=>{try{const r=await fetch('/api/admin/reddit',{headers:H});if(!r.ok){document.getElementById('o').textContent='Owner only.';return}P=await r.json();BL=[];
+const rules=x=>x.rules.map(y=>'<div class="r"><b>'+E(y[0])+'</b><div class="m">Bot: '+E(y[1])+'</div></div>').join('');
+document.getElementById('o').innerHTML=P.map(p=>{const bots=p.bots||[{name:null,summary:p.summary,tester:p.tester,rules:p.rules}];return '<div class="c"><b style="font-size:16px">'+E(p.title)+'</b>'+(p.bots?'<div style="margin:6px 0">'+E(p.summary)+'</div>':'')+bots.map(b=>{const n=BL.push({tester:b.tester,label:p.title+(b.name?': '+b.name:'')})-1;return (b.name?'<div style="margin-top:12px;font-weight:700;color:#ff8a5c">'+E(b.name)+'</div>':'')+'<div style="margin:6px 0">'+E(b.summary)+'</div>'+rules(b)+'<button onclick="use('+n+')">Open as custom bot ›</button>'}).join('')+'<div class="m" style="margin-top:12px"><b>Not matched exactly</b></div>'+p.gaps.map(g=>'<div class="m" style="margin-top:4px">• '+E(g)+'</div>').join('')+'<details><summary>Original post</summary><pre>'+E(p.text)+'</pre></details></div>'}).join('')||'No posts yet.'}catch(e){document.getElementById('o').textContent='Owner only.'}})();
 </script></body></html>
