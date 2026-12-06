@@ -30,7 +30,7 @@ export function mount(app, users, wrap, hooks = {}) {
     if (!t) t = d.threads[req.uid] = { uid: req.uid, status: "open", subject: subject || "Live chat", created: now, updated: now, userUnread: 0, adminUnread: 0, lastNote: 0, msgs: [], seq: 0 };
     if (t.status === "closed") { t.status = "open"; t.subject = subject || t.subject; }
     t.msgs.push({ id: ++t.seq, t: now, from: "user", text }); t.updated = now; t.adminUnread++; if (t.msgs.length > 400) t.msgs.splice(0, t.msgs.length - 400); save();
-    if (now - t.lastNote > 5 * 60000) { t.lastNote = now; try { hooks.toAdmin && hooks.toAdmin(fresh ? `🎫 New ${adminOnline() ? "chat" : "ticket"} from ${label(req.uid)}: ${(subject || text).slice(0, 60)}` : `💬 ${label(req.uid)}: ${text.slice(0, 80)}`); } catch {} }
+    if (now - t.lastNote > 5 * 60000) { t.lastNote = now; try { hooks.toAdmin && hooks.toAdmin(fresh ? `🎫 New ${adminOnline() ? "live chat" : "support ticket"} from ${label(req.uid)}${subject ? "\nSubject: " + subject.slice(0, 80) : ""}\n"${text.slice(0, 300)}"` : `💬 ${label(req.uid)}: ${text.slice(0, 200)}`, "ticket"); } catch {} }
     res.json({ ok: true, online: adminOnline(), thread: view(t) });
   });
   // admin side

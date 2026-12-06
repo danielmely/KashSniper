@@ -662,7 +662,7 @@ hist.setOnKeep((r) => {
   for (const o of users.userList()) if (users.isOwner(o.uid)) { dm.send(o.uid, text, { from: "System", quiet: true }); tg.send(o.uid, null, text); }
 });
 support.mount(app, users, wrap, {
-  toAdmin: (text) => { for (const o of users.userList()) if (users.isOwner(o.uid)) { feed.add(o.uid, "support", text); tg.send(o.uid, "support", text); } },
+  toAdmin: (text, kind) => { for (const o of users.userList()) if (users.isOwner(o.uid)) { feed.add(o.uid, "support", text.split("\n")[0]); tg.send(o.uid, kind === "ticket" ? "ticket" : "support", text); } }, // admin only: only owner accounts are ever notified
   toUser: (uid, text) => { dm.send(uid, "💬 " + text, { from: "Support" }); tg.send(uid, "support", "💬 Support replied: " + text.slice(0, 120)); },
 });
 

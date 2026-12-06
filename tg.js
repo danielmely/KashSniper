@@ -8,8 +8,8 @@ const TOKEN = () => process.env.TELEGRAM_BOT_TOKEN || "";
 let db = null;
 const load = () => { if (db) return db; try { db = JSON.parse(fs.readFileSync(FILE(), "utf8")) || {}; } catch { db = {}; } db.users ||= {}; db.codes ||= {}; return db; };
 const save = () => { try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify(db), { mode: 0o600 }); } catch {} };
-export const KINDS = ["trade", "settle", "stop", "key", "start", "miss", "daily", "support"];
-const DEFAULT_PREFS = { trade: true, settle: true, stop: true, key: true, start: true, miss: true, daily: true, support: true };
+export const KINDS = ["trade", "settle", "stop", "key", "start", "miss", "daily", "support", "ticket"];
+const DEFAULT_PREFS = { trade: true, settle: true, stop: true, key: true, start: true, miss: true, daily: true, support: true, ticket: true };
 export const configured = () => !!TOKEN();
 export const botName = () => (process.env.TELEGRAM_BOT_USERNAME || "").replace(/^@/, "");
 async function api(method, body) {
