@@ -900,7 +900,7 @@ const TDEF={favorite:{lo:60,hi:90},longshot:{lo:10,hi:35},flip:{lo:40,hi:60},che
 function tPayload(){const c=tcfg(),a=CFG.tA||{};return {coin:c.coin,days:c.days,amount:c.amt,kinds:c.kinds,minutes:c.mins,pct:c.pct,sides:a.sides||'both',sizeMode:a.sizeMode||'pct',fixed:a.fixed,maxBet:a.maxBet,slip:a.slip,tp:a.tp===undefined?null:a.tp,sl:a.sl||0,dayStop:a.dayStop||0,ddStop:a.ddStop||0,hrFrom:a.hrFrom,hrTo:a.hrTo,kp:a.kp||{},stack:a.stack||{on:false},news:a.news||'',qty:a.qty,tpAbs:a.tpAbs,sizing:a.sizing||'',mgMult:a.mgMult,mgMax:a.mgMax,kFrac:a.kFrac}}
 function tSetA(k,v,re){const a=CFG.tA||(CFG.tA={});if(v===''||v===null||v===undefined||Number.isNaN(v))delete a[k];else a[k]=(typeof v==='string'&&isNaN(+v))?v:(typeof v==='string'?+v:v);saveCfg();if(re)tAdv();tGo()}
 function tSetK(kd,k,v){const a=CFG.tA||(CFG.tA={}),kp=a.kp||(a.kp={}),o=kp[kd]||(kp[kd]={});if(v==='')delete o[k];else o[k]=+v;saveCfg();if(arguments[3])tControls();tGo()}
-function tHrs(f,t){const a=CFG.tA||(CFG.tA={});a.hrFrom=f;a.hrTo=t;saveCfg();tControls();tGo()}
+function tHrs(f,t){const a=CFG.tA||(CFG.tA={});a.hrFrom=f;a.hrTo=t;saveCfg();tAdv();tGo()}
 function tStack(o){const a=CFG.tA||(CFG.tA={});a.stack={on:false,z:1.8,pct:5,...(a.stack||{}),...o};saveCfg();tAdv();tGo()}
 function tReset(){delete CFG.tA;saveCfg();tAdv();tGo()}
 function tAdv(){const a=CFG.tA||{},c=tcfg(),chip=(on,fn,l)=>`<span class="chip ${on?'on':''}" onclick="${fn}">${l}</span>`;
