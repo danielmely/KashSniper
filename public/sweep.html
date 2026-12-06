@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Strategy sweep</title>
+<style>body{font:14px -apple-system,system-ui,sans-serif;margin:0;padding:14px;background:#0e1116;color:#e8ecf1}button{background:#229650;color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:15px;font-weight:700;width:100%}.c{background:#171c24;border-radius:12px;padding:10px 12px;margin:8px 0}.g{color:#3ddc84}.r{color:#ff6b6b}.m{color:#8b96a5;font-size:12px}.row{display:grid;grid-template-columns:minmax(0,1.6fr) .7fr .8fr .9fr;gap:6px}</style></head><body>
+<h3 style="margin:0 0 8px">Strategy sweep</h3><button id="b">Run full-year sweep</button><div id="s" class="m" style="margin:8px 0"></div><div id="o"></div>
+<script>
+const t=()=>{try{return localStorage.getItem('kc_session')||''}catch(e){return ''}},H={Authorization:'Bearer '+t()},$=id=>document.getElementById(id),$$=(v)=>(v<0?'−':'+')+'$'+Math.abs(v).toFixed(0);
+function draw(j){if(j.err){$('s').textContent='Error: '+j.err}else if(j.running){$('s').textContent='Running… '+Math.round(j.p*100)+'%';setTimeout(poll,3000)}
+const r=j.res;if(!r){if(!j.running)$('s').textContent='No sweep yet. Tap run (takes a few minutes).';return}
+if(!j.running)$('s').textContent=r.tested+' combos tested over '+r.days+' days at $5/bet · '+r.profitable+' profitable · '+r.holds+' profitable in BOTH halves of the year';
+const row=x=>'<div class="c"><div class="row"><b>'+x.coin+' · '+x.label+'</b><span>'+x.min+' min</span><span>'+x.side+'</span><b class="'+(x.pnl>=0?'g':'r')+'">'+$$(x.pnl)+'</b></div><div class="m">'+x.trades+' bets · win '+Math.round(x.win*100)+'% · ROI '+(x.roi*100).toFixed(1)+'% · older half '+$$(x.older)+' · recent half '+$$(x.recent)+(x.holds?' ✅':'')+'</div></div>';
+$('o').innerHTML='<h4>Top combos</h4>'+r.top.map(row).join('')+'<h4>Worst</h4>'+r.worst.map(row).join('')}
+async function poll(){try{draw(await (await fetch('/api/admin/sweep',{headers:H})).json())}catch(e){$('s').textContent='Sign in as owner first'}}
+$('b').onclick=async()=>{await fetch('/api/admin/sweep',{method:'POST',headers:H});poll()};poll();
+</script></body></html>

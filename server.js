@@ -502,6 +502,16 @@ app.get("/api/backtest", (req, res) => {
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }
   res.json({ ...r, deep: d, kindInfo: KINDS });
 });
+import { runSweep } from "./sweep.js";
+let SWEEP = { running: false, p: 0, res: null, err: null };
+try { SWEEP.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), "utf8")); } catch {}
+app.post("/api/admin/sweep", users.requireOwner, (_req, res) => {
+  if (SWEEP.running) return res.json({ running: true, p: SWEEP.p });
+  SWEEP = { ...SWEEP, running: true, p: 0, err: null };
+  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200); const r = await runSweep(hist.samplesFor, coins, { days: 365, onProgress: (p) => { SWEEP.p = p; } }); SWEEP.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { SWEEP.err = String(e && e.message || e); } SWEEP.running = false; }, 10);
+  res.json({ running: true, p: 0 });
+});
+app.get("/api/admin/sweep", users.requireOwner, (_req, res) => res.json({ running: SWEEP.running, p: SWEEP.p, err: SWEEP.err, res: SWEEP.res }));
 // Signed request of any kind, used only by the real-money bot (live.js). Orders go to the trading host in KALSHI_TRADE_BASE.
 const TRADE_BASE = process.env.KALSHI_TRADE_BASE || process.env.KALSHI_BASE || "https://api.elections.kalshi.com/trade-api/v2";
 async function kalshiSend(method, pathAndQuery, body, { id = process.env.KALSHI_KEY_ID, pem = process.env.KALSHI_PRIVATE_KEY, fetchFn = fetch } = {}) {
