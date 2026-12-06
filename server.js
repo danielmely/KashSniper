@@ -5,6 +5,8 @@ import WS from "ws";
 try { const u = await import("undici"); u.setGlobalDispatcher(new u.Agent({ keepAliveTimeout: 60000, keepAliveMaxTimeout: 600000, connections: 32, pipelining: 1 })); } catch (e) { console.error("keep-alive agent not available:", String(e.message || e).slice(0, 100)); } // keep connections to Kalshi/Coinbase open so an order never pays for a new TLS handshake; the app runs fine without it
 import * as botmod from "./bot.js";
 import * as hist from "./history.js";
+import * as extras from "./extras.js";
+const samplesWith = (c) => { const a = hist.samplesFor(c); try { extras.attach(c, a); } catch {} return a; }; // stored samples plus volume/level data where it has been built
 import * as strat from "./strategy.js";
 import * as users from "./users.js";
 import * as stripe from "./stripe.js";
@@ -494,14 +496,18 @@ async function botLoop() {
 }
 app.use((req, res, next) => (req.path === "/api/backtest/import" || req.path === "/api/stripe/webhook" ? next() : express.json()(req, res, next)));
 import { backtest, KINDS } from "./backtest.js";
+import { EXTRA_KINDS } from "./strategy.js";
 const btCache = new Map(); // identical settings on identical history give the identical answer (for the same minute)
 app.get("/api/backtest", (req, res) => {
   let o = {}; try { o = JSON.parse(String(req.query.p || "{}")) || {}; } catch {}
-  const coin = hist.coinOk(o.coin) ? o.coin : "BTC", samples = hist.samplesFor(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
+  const coin = hist.coinOk(o.coin) ? o.coin : "BTC", samples = samplesWith(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
   let r = btCache.get(key);
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }
-  res.json({ ...r, deep: d, kindInfo: KINDS });
+  const needs = (Array.isArray(o.kinds) ? o.kinds : []).some((k) => EXTRA_KINDS.includes(k)), have = needs ? samples.filter((x) => x.v).length : 0;
+  res.json({ ...r, deep: d, kindInfo: KINDS, ...(needs && have < 200 ? { warn: `Volume and level data has not been built for ${hist.COINS[coin].label} yet, so these bet types place no bets. The owner builds it from the Strategy sweep page (Build volume & levels data).` } : {}) });
 });
+app.get("/api/admin/extras", users.requireOwner, (_req, res) => res.json(Object.fromEntries(Object.keys(hist.COINS).map((c) => [c, { label: hist.COINS[c].label, markets: hist.samplesFor(c).length, ...extras.info(c) }]))));
+app.post("/api/admin/extras/build", users.requireOwner, (req, res) => { const c = String((req.body || {}).coin || "BTC"); if (!hist.coinOk(c)) return res.status(400).json({ error: "Unknown coin." }); extras.build(c, hist.samplesFor(c)); res.json({ ok: true }); });
 import { POSTS as REDDIT } from "./reddit.js";
 app.get("/api/admin/reddit", users.requireOwner, (_req, res) => res.json(REDDIT.map((p) => { let text = ""; try { text = fs.readFileSync(path.join(process.cwd(), p.file), "utf8"); } catch {} return { ...p, text }; })));
 import { runSweep } from "./sweep.js";
@@ -510,7 +516,7 @@ try { SWEEP.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "
 app.post("/api/admin/sweep", users.requireOwner, (_req, res) => {
   if (SWEEP.running) return res.json({ running: true, p: SWEEP.p });
   SWEEP = { ...SWEEP, running: true, p: 0, err: null };
-  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200); const r = await runSweep(hist.samplesFor, coins, { days: 365, onProgress: (p) => { SWEEP.p = p; } }); SWEEP.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { SWEEP.err = String(e && e.message || e); } SWEEP.running = false; }, 10);
+  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200); const r = await runSweep(samplesWith, coins, { days: 365, onProgress: (p) => { SWEEP.p = p; } }); SWEEP.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { SWEEP.err = String(e && e.message || e); } SWEEP.running = false; }, 10);
   res.json({ running: true, p: 0 });
 });
 app.get("/api/admin/sweep", users.requireOwner, (_req, res) => res.json({ running: SWEEP.running, p: SWEEP.p, err: SWEEP.err, res: SWEEP.res }));
@@ -1022,7 +1028,7 @@ app.post("/api/bot/reset", (req, res) => { const x = botFor(req, true); if (!x) 
 
 // ---- saved bots: whatever was set in the Custom Bot tester, kept under a name and run as its own paper bot ----
 const cleanName = (n) => String(n ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 40);
-const testSummary = (t) => { try { const r = backtest(hist.samplesFor(hist.coinOk(t.coin) ? t.coin : "BTC"), t); return r.trades ? { days: r.days, span: Math.round(r.coverage.spanDays), trades: r.trades, win: Math.round(r.winRate * 1000) / 10, ret: Math.round(r.ret * 1000) / 10, drop: Math.round(r.maxDrawdown * 1000) / 10 } : null; } catch { return null; } };
+const testSummary = (t) => { try { const r = backtest(samplesWith(hist.coinOk(t.coin) ? t.coin : "BTC"), t); return r.trades ? { days: r.days, span: Math.round(r.coverage.spanDays), trades: r.trades, win: Math.round(r.winRate * 1000) / 10, ret: Math.round(r.ret * 1000) / 10, drop: Math.round(r.maxDrawdown * 1000) / 10 } : null; } catch { return null; } };
 const mySaved = (req, res, next) => { const uid = users.optUid(req); if (!uid) return res.status(401).json({ error: "Sign in needed." }); req.uid = uid; next(); };
 app.post("/api/saved", mySaved, (req, res) => {
   if (saved.filter((m) => savedOwned(m, req.uid)).length >= 20) return res.status(400).json({ error: "You can keep up to 20 saved bots. Delete one first." });
@@ -1132,6 +1138,13 @@ export function overview(samples = hist.getSamples()) {
 app.get("/api/overview", (_req, res) => res.json({ total: hist.getSamples().length, minutes: overview() }));
 app.get("/api/account", (_req, res) => res.json({ ...account, keySet: !!(process.env.KALSHI_KEY_ID && process.env.KALSHI_PRIVATE_KEY) }));
 app.get("/api/status", (_req, res) => res.json({ ...progress() }));
+app.get("/api/dl", (_req, res) => { // everything that is downloading right now, for the bar at the top of the home page
+  const items = [], st = hist.state;
+  if (st.status === "running") items.push({ k: "learn", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
+  for (const c of Object.keys(hist.COINS)) { const d = hist.deepInfoFor(c); if (d && d.status === "running") items.push({ k: "hist:" + c, p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
+  for (const j of extras.runningJobs()) items.push({ k: "x:" + j.coin, p: j.p });
+  res.json({ items });
+});
 // ---- legal pages (Terms and Privacy): fill COMPANY_NAME, SUPPORT_EMAIL in the environment ----
 const legalPage = (name) => (req, res) => {
   let body; try { body = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "legal", name + ".html"), "utf8"); } catch { return res.status(404).end(); }

@@ -1,9 +1,10 @@
 // Paper-trading bot (stage 1). It makes the same decisions a live bot would, using real live prices, but
 // moves no real money: fills are simulated at the ask (the price you would really pay), exits at the bid.
 // Everything is logged so the profit and loss shows whether the strategy's edge survives real trading.
+import { liveArrays } from "./extras.js";
 import fs from "fs";
 import path from "path";
-import { feeC, SLIP, ctxOf, passes, filterText, momZ, rsi, dirOf, DAY_KINDS } from "./strategy.js";
+import { feeC, SLIP, ctxOf, passes, filterText, momZ, rsi, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 import { normalize, inHours, DEF, KINDS } from "./backtest.js";
 
 const FILE = (id = "custom") => path.join(process.env.DATA_DIR || "./data", id === "custom" ? "bot.json" : "bot-" + id + ".json");
@@ -170,6 +171,12 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     if (kind === "favorite") return ok(fav) && inb(spOf(fav)) ? { side: fav } : null;
     if (kind === "longshot") return ok(dog) && inb(spOf(dog)) ? { side: dog } : null;
     if (kind === "flip") return ok(fav) && inb(spOf(fav)) ? { side: fav, tp: q.tp } : null;
+    if (EXTRA_KINDS.includes(kind)) { // volume and hourly/daily-level signals: live volumes and levels come from Coinbase, refreshed in the background
+      const coin = ((/^KX([A-Z]+)15M-/.exec(mkt.ticker)) || [])[1], ex = coin && liveArrays(coin, Math.round(mkt.close / 60000) * 60); if (!ex) return null;
+      const len = kind === "volspike" || kind === "vwap" || kind === "flow" ? Math.round(q.n) + 1 : 2, c = [], v = [];
+      for (let i = len - 1; i >= 0; i--) { const px = closeAt(mkt.close - (m + i) * 60000); if (!px) return null; c.push(px); v.push(ex.v[m + i] || 0); }
+      const d = kind.endsWith("lvl") ? lvlDir(kind, c, ex.lv, q) : volDir(kind, c, v, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(spOf(side)) ? { side } : null;
+    }
     if (DAY_KINDS.includes(kind)) { // day-trading signals on the minute-by-minute index price (the same rules as the tester)
       const len = Math.round(kind === "bb" ? q.n : kind === "macd" ? q.slow + q.sig + 1 : kind === "breakout" ? q.n + 1 : kind === "adx" ? 2 * q.p + 2 : 2), c = [];
       for (let i = len - 1; i >= 1; i--) { const v = closeAt(mkt.close - (m + i) * 60000); if (!v) return null; c.push(v); } c.push(mkt.spot);

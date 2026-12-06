@@ -85,6 +85,30 @@ export function dirOf(kind, c, q) {
   }
   return null;
 }
+// ---- Volume and level signals. c = closes, v = volumes (same minutes, oldest first, the last is the latest finished minute), lv = the level slots from extras.js.
+export function volDir(kind, c, v, q) {
+  const n = c.length; if (!c.every((x) => x > 0) || !v.every((x) => x >= 0)) return null;
+  if (kind === "volspike") { // a burst of volume with the price moving: follow it (mode 0) or fade it (mode 1)
+    const base = v.slice(0, -1), b = avg(base); if (!(b > 0) || v[n - 1] < q.mult * b) return null; const mv = c[n - 1] - c[n - 2]; if (!mv) return null;
+    const d = mv > 0 ? "up" : "down"; return q.mode === 1 ? (d === "up" ? "down" : "up") : d;
+  }
+  if (kind === "vwap") { // volume-weighted average price: trend (mode 0) says above it = up, revert (mode 1) says it snaps back to it
+    const tv = v.reduce((x, y) => x + y, 0); if (!(tv > 0)) return null; const vw = c.reduce((a, x, i) => a + x * v[i], 0) / tv, dev = (c[n - 1] - vw) / vw * 100; if (Math.abs(dev) < q.dev) return null;
+    const d = dev > 0 ? "up" : "down"; return q.mode === 1 ? (d === "up" ? "down" : "up") : d;
+  }
+  if (kind === "flow") { // which way the volume has been flowing: volume on up-minutes minus volume on down-minutes, as a share of all volume
+    let sg = 0, tv = 0; for (let i = 1; i < n; i++) { const m = c[i] - c[i - 1]; sg += (m > 0 ? 1 : m < 0 ? -1 : 0) * v[i]; tv += v[i]; } if (!(tv > 0)) return null; const sh = sg / tv; return Math.abs(sh) < q.min ? null : sh > 0 ? "up" : "down";
+  }
+  return null;
+}
+export function lvlDir(kind, c, lv, q) { // hourly and daily levels: bounce off the nearest one (mode 0) or break through it (mode 1)
+  const n = c.length; if (n < 2 || !c.every((x) => x > 0)) return null; const idx = kind === "hourlvl" ? [0, 1, 2] : [3, 4, 5, 6, 7, 8], now = c[n - 1], prev = c[n - 2];
+  const L = idx.map((i) => lv[i]).filter((x) => x > 0); if (!L.length) return null;
+  if (q.mode === 1) { for (const x of L) { if (prev < x && now >= x) return "up"; if (prev > x && now <= x) return "down"; } return null; }
+  let best = null; for (const x of L) if (Math.abs(now - x) / now * 100 <= q.near && (best === null || Math.abs(now - x) < Math.abs(now - best))) best = x; if (best === null) return null;
+  return now >= best && prev > now ? "up" : now < best && prev < now ? "down" : null; // touching a level from above = support, from below = resistance
+}
+export const EXTRA_KINDS = ["volspike", "vwap", "flow", "hourlvl", "daylvl"];
 export const DAY_KINDS = ["bb", "macd", "breakout", "adx", "level"];
 export function ctxOf(spot, target, vol, minutes) {
   if (!(spot > 0 && target > 0 && vol > 0 && minutes > 0)) return null;

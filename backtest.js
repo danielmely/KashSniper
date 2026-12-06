@@ -2,7 +2,7 @@
 // so a person can see how a kind of bet would have done. Nothing is tuned on the data (no look-ahead): every rule is fixed in advance.
 // Prices include a 1-cent slippage and Kalshi's taker fee, exactly like the strategy engine.
 import { MISSING, B_LEN } from "./history.js";
-import { feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt, dirOf, DAY_KINDS } from "./strategy.js";
+import { feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 
 const DAY = 86400, MAX_BET = 250; // a single bet is capped at $250: these markets are thin, so a bigger order would move the price
 export const KINDS = {
@@ -16,12 +16,17 @@ export const KINDS = {
   breakout: { label: "Range breakout", desc: "Buys YES when the price breaks above the last 10-20 minutes' high, NO when it breaks below the low." },
   adx: { label: "Strong trend (ADX)", desc: "Trades with the trend (YES up, NO down) only when the trend is strong." },
   level: { label: "Round-number levels", desc: "Bets the price bounces off (or breaks through) round levels like $100,000." },
+  volspike: { label: "Volume spike", desc: "A burst of trading volume while the price moves: follow the move, or fade it. Needs volume data (owner builds it)." },
+  vwap: { label: "VWAP", desc: "Volume-weighted average price: trade with the price when it is away from VWAP, or bet it snaps back. Needs volume data." },
+  flow: { label: "Volume flow", desc: "Which way the volume has been flowing over the last minutes (up-minute volume vs down-minute volume). Needs volume data." },
+  hourlvl: { label: "Hourly levels", desc: "Bounce off, or break through, the previous hour's high/low and this hour's open. Needs level data (owner builds it)." },
+  daylvl: { label: "Daily levels", desc: "Bounce off, or break through, yesterday's high/low/close, today's open and last week's high/low. Needs level data." },
   dip: { label: "Price dip buy", desc: "Buy a chosen side (YES by default) whenever its price is in a low band, e.g. 30-50¢, and sell when it recovers (set the sell price)." },
   panic: { label: "Panic fade", desc: "When the price jumps or drops sharply in a minute, bet against the move and sell when it gives that move back." },
   rsi: { label: "RSI pullback", desc: "Buy YES when the 1-minute RSI crosses above 50 and the 5-minute RSI is 60 or more (NO is the mirror). Sells if the 1-minute RSI turns back against you." },
   flip: { label: "Quick flip", desc: "Buy a near 50/50 side and sell as soon as it gains 6¢." },
 };
-export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
+export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, volspike: { lo: 20, hi: 80, n: 20, mult: 3, mode: 0 }, vwap: { lo: 20, hi: 80, n: 20, dev: 0.03, mode: 0 }, flow: { lo: 20, hi: 80, n: 10, min: 0.3 }, hourlvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, daylvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
 const sideP = (y, side) => (side === "yes" ? y : 100 - y);
 function pick(kind, s, k, o) {
   const y = s.p[k]; if (y === MISSING) return null;
@@ -35,6 +40,11 @@ function pick(kind, s, k, o) {
     const mz = momZ(s.b[k], s.b[k + L], vol, L), ctx = ctxOf(s.b[k], s.tg, vol, k); if (mz === null || !ctx || Math.abs(ctx.d) > q.near) return null;
     const dog = y >= 50 ? "no" : "yes", sp = sideP(y, dog); if (!ok(dog) || !inb(sp)) return null;
     return (dog === "yes" ? mz : -mz) >= q.mz ? { side: dog } : null;
+  }
+  if (EXTRA_KINDS.includes(kind)) { // volume and level signals; skipped for samples without the extra data
+    if (!s.v || !s.lv) return null; const len = kind === "volspike" || kind === "vwap" || kind === "flow" ? Math.round(q.n) + 1 : 2; if (k + len > B_LEN) return null;
+    const c = [], v = []; for (let i = len - 1; i >= 0; i--) { c.push(s.b[k + i]); v.push(s.v[k + i]); }
+    const d = kind.endsWith("lvl") ? lvlDir(kind, c, s.lv, q) : volDir(kind, c, v, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(sideP(y, side)) ? { side } : null;
   }
   if (DAY_KINDS.includes(kind)) { // day-trading signals on the per-minute index prices
     const need = kind === "bb" ? q.n : kind === "macd" ? q.slow + q.sig + 1 : kind === "breakout" ? q.n + 1 : kind === "adx" ? 2 * q.p + 2 : 2, len = Math.round(need);
