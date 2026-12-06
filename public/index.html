@@ -977,10 +977,12 @@ function tSels(){const c=tcfg(),d=S.deep||{},run=d.status==='running',opt=(v,l,s
  const ps=$('tSelPct');if(ps&&document.activeElement!==ps){const base=[1,2,5,10,20,50],all=base.includes(c.pct)?base:[...base,c.pct].sort((x,y)=>x-y);ps.innerHTML=all.map(v=>opt(v,v+'%',v===c.pct)).join('')}}
 // top-of-page download bar + saving the data on this phone
 
-let gdlN=0,gdlT=0;
+let gdlN=0,gdlT=0,gdlS=0,gdlE=0;
+const gdlFmt=s=>s<45?'under a minute':s<5400?Math.max(1,Math.round(s/60))+' min':(s/3600).toFixed(1)+' hr';
 async function gdlPoll(){clearTimeout(gdlT);let n=3000;try{const j=await (await fetch('/api/dl')).json(),it=j.items||[];
- if(!it.length){gdlN=0;setIf('gdl','');n=8000}else{gdlN=Math.max(gdlN,it.length);const k=gdlN-it.length+1,p=Math.round(it.reduce((a,x)=>a+x.p,0)/it.length*100);
-  setIf('gdl',`<div class="card learn slim" style="margin-top:8px"><div class="lrow"><b>${gdlN>1?`Downloading data ${k}/${gdlN}`:'Downloading data'}</b><span class="lp">${p}%</span></div><div class="bar"><i style="width:${p}%"></i></div></div>`)}}catch(e){n=10000}
+ if(!it.length){gdlN=0;gdlS=0;gdlE=0;setIf('gdl','');n=8000}else{if(!gdlS)gdlS=Date.now();gdlN=Math.max(gdlN,it.length);const k=gdlN-it.length+1,fr=Math.min(.999,(gdlN-it.length+it.reduce((a,x)=>a+x.p,0))/gdlN),p=Math.round(fr*100),el=(Date.now()-gdlS)/1000;
+  let eta='Estimating time left…';if(fr>=.02&&el>=8){const raw=el/fr*(1-fr);gdlE=gdlE?gdlE*.7+raw*.3:raw;eta='About '+gdlFmt(gdlE)+' left'}
+  setIf('gdl',`<div class="card learn slim" style="margin-top:8px"><div class="lrow"><b>${gdlN>1?`Downloading data ${k}/${gdlN}`:'Downloading data'}</b><span class="lp">${p}%</span></div><div class="bar"><i style="width:${p}%"></i></div><div class="small">${esc(it[0].t||'')} · ${eta}</div></div>`)}}catch(e){n=10000}
  gdlT=setTimeout(gdlPoll,n)}
 let dlTimer=0,dlWas=false,dlAuto=false;
 const dlKey=()=>tCoin()==='BTC'?'kalshcow_deep':'kalshcow_deep_'+tCoin();

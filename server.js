@@ -1140,9 +1140,9 @@ app.get("/api/account", (_req, res) => res.json({ ...account, keySet: !!(process
 app.get("/api/status", (_req, res) => res.json({ ...progress() }));
 app.get("/api/dl", (_req, res) => { // everything that is downloading right now, for the bar at the top of the home page
   const items = [], st = hist.state;
-  if (st.status === "running") items.push({ k: "learn", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
-  for (const c of Object.keys(hist.COINS)) { const d = hist.deepInfoFor(c); if (d && d.status === "running") items.push({ k: "hist:" + c, p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
-  for (const j of extras.runningJobs()) items.push({ k: "x:" + j.coin, p: j.p });
+  if (st.status === "running") items.push({ k: "learn", t: "Learning from past Kalshi markets", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
+  for (const c of Object.keys(hist.COINS)) { const d = hist.deepInfoFor(c); if (d && d.status === "running") items.push({ k: "hist:" + c, t: "Downloading " + hist.COINS[c].label + " price history", p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
+  for (const j of extras.runningJobs()) items.push({ k: "x:" + j.coin, t: "Downloading " + hist.COINS[j.coin].label + " volume and price levels", p: j.p });
   res.json({ items });
 });
 // ---- legal pages (Terms and Privacy): fill COMPANY_NAME, SUPPORT_EMAIL in the environment ----
