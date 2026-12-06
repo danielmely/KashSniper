@@ -111,7 +111,7 @@ export function normalize(o = {}) {
     sizeMode: o.sizeMode === "fixed" ? "fixed" : "pct", pct: clamp(o.pct, 1, 100, 5), fixed: clamp(o.fixed, 1, 1e6, 5),
     maxBet: clamp(o.maxBet, 1, 1e6, MAX_BET), slip: clamp(o.slip, 0, 5, SLIP),
     stack: { on: !!(o.stack && o.stack.on), z: clamp((o.stack || {}).z, 0.1, 10, 1.8), pct: clamp((o.stack || {}).pct, 1, 100, 5) },
-    tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
+    tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), slUsd: clamp(o.slUsd, 0, 100, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),
     qty: Math.round(clamp(o.qty, 0, 1000, 0)),
     tpAbs: o.tpAbs === null || o.tpAbs === undefined || o.tpAbs === "" || !Number(o.tpAbs) ? 0 : clamp(o.tpAbs, 50, 99, 0),
@@ -133,14 +133,14 @@ export function backtest(samples, opts = {}) {
     if (halted) continue;
     if (!inHours(o.hrFrom, o.hrTo, s.close * 1000)) continue;
     for (const { kd, oo, pct } of tiers) {
-      let placed = null;
+      let placed = null, ctx = null;
       for (const k of minutes) {
         const pk = pick(kd, s, k, oo); if (!pk) continue;
         const tp = o.tp === null ? (pk.tp || 0) : o.tp, r = settle(s, k, pk.side, tp, o.sl, o.slip, o.tpAbs, pk.rsi); if (!r) continue;
-        placed = r; break;
+        placed = r; ctx = { k, side: pk.side, tp, rsi: pk.rsi }; break;
       }
       if (!placed) continue;
-      const r = placed, unit = r.cost / 100, st = (sz[kd] || (sz[kd] = { streak: 0, n: 0, w: 0 }));
+      let r = placed; const unit = r.cost / 100, st = (sz[kd] || (sz[kd] = { streak: 0, n: 0, w: 0 }));
       let stake = o.sizeMode === "fixed" ? Math.min(o.fixed, bal) : bal * pct / 100;
       if (o.sizing === "martingale") stake = Math.min(stake * Math.pow(o.mgMult, Math.min(st.streak, o.mgMax)), bal); // bigger after each loss in a row, back to normal after a win
       else if (o.sizing === "kelly") { // Kelly: stake a fraction of the balance sized by the edge. The win chance is learned only from this bet kind's earlier bets (starts at the market's own price), so nothing looks ahead.
@@ -149,6 +149,7 @@ export function backtest(samples, opts = {}) {
       }
       stake = Math.min(stake, o.maxBet); const n = o.qty > 0 ? Math.min(o.qty, Math.floor(Math.min(bal, o.maxBet) / unit)) : Math.floor(stake / unit); // qty = a fixed number of contracts
       if (n < 1) continue; // stake smaller than one contract
+      if (o.slUsd > 0 && ctx) { const slc = Math.max(1, Math.round(o.slUsd * 100 / n)), r2 = settle(s, ctx.k, ctx.side, ctx.tp, o.sl > 0 ? Math.min(o.sl, slc) : slc, o.slip, o.tpAbs, ctx.rsi); if (r2) r = r2; } // dollar stop: sell once this bet has lost this many dollars in total
       const pnl = n * r.pnl / 100, used = n * unit;
       bal += pnl; trades++; staked += used; if (r.win) wins++;
       st.n++; if (r.win) { st.w++; st.streak = 0; } else st.streak++;
