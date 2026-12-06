@@ -157,7 +157,27 @@ button,input,select,textarea{font-family:inherit}
 .top h1.logo{grid-row:1!important;grid-column:1/-1!important;margin:0!important;align-items:center}.top .brand .lgi{margin:0!important}.top .menub{position:relative;z-index:2;grid-row:1!important;grid-column:1!important;align-self:center}.top{padding:0 0 4px!important;margin-bottom:10px!important}
 .upd{text-align:center;color:var(--mut);margin:0 0 6px;min-height:0;font-size:12px}.upd:empty{display:none}#ptrBar{position:fixed;left:50%;top:calc(env(safe-area-inset-top) + 8px);transform:translate(-50%,-70px);z-index:19000;background:var(--card,#1c1f23);color:var(--tx);border:1px solid var(--bd);border-radius:999px;padding:7px 14px;font-size:13px;font-weight:700;box-shadow:0 4px 14px rgba(0,0,0,.35);transition:transform .15s;pointer-events:none}#ptrBar.on{transform:translate(-50%,0)}
 </style>
-<script>try{if(localStorage.getItem("kc_sweep_load"))window.__swHold=1}catch(e){}</script></head><body><div id="splash" aria-hidden="true"><div class="spw"><img class="spg" src="/logo.png?v=2" alt=""><img class="spc" id="spc" src="/logo.png?v=2" alt=""></div><div id="spp">0%</div></div>
+<script>try{if(localStorage.getItem("kc_sweep_load"))window.__swHold=1}catch(e){}</script><style id="landscapeFix">
+body{height:var(--appH,100dvh)!important}
+main{overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.sheet{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+.drawer{padding-left:max(12px,env(safe-area-inset-left))!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+@media (orientation:landscape) and (max-height:600px){
+ body{padding-top:max(4px,env(safe-area-inset-top))!important;padding-bottom:max(8px,env(safe-area-inset-bottom))!important}
+ main>#home{min-height:150px!important;flex:1 0 auto!important}
+ .top .lgi,.top .brand img,.top h1 img{max-height:44px!important;width:auto!important}
+ #home{grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-auto-rows:minmax(0,1fr)!important;margin-top:6px!important}
+ .bigc{padding:6px 10px!important;border-radius:18px!important}.bigc .bd{display:none!important}.bigc .bi{font-size:26px!important}.bigc .bt{font-size:17px!important}.bigc .bs{font-size:12px!important}
+ #drawer .drawer,#drawer.adm .drawer{overflow-y:auto!important;height:100%;max-height:100dvh;padding-top:max(8px,env(safe-area-inset-top))!important;padding-bottom:max(16px,env(safe-area-inset-bottom))!important}
+ #drawer .drawer .mi,#drawer.adm .drawer .mi{flex:0 0 auto!important;min-height:44px!important;margin-top:0!important;font-size:16px!important}
+ #drawer .drawer .mi.gap,#drawer.adm .drawer .mi.gap{margin-top:8px!important}
+ #drawer .drawer .mi .mie{font-size:20px!important}
+ .dh{margin-bottom:6px}
+ .pane .hd{padding-top:max(8px,env(safe-area-inset-top))!important;padding-bottom:8px!important}
+ .toasts,#realToast{max-width:70vw}
+}
+</style>
+</head><body><div id="splash" aria-hidden="true"><div class="spw"><img class="spg" src="/logo.png?v=2" alt=""><img class="spc" id="spc" src="/logo.png?v=2" alt=""></div><div id="spp">0%</div></div>
 <script>
 // Startup preloader: the logo fills with green as the things the app needs are really ready. Fetches started here are reused by the app (pfetch) so nothing is requested twice.
 window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window.__pre[k]=null;if(Date.now()-p._t<25000)return p.catch(function(){return fetch(u,o)})}return fetch(u,o)};window.preGo=function(k,u,o){var p=fetch(u,o);p._t=Date.now();window.__pre[k]=p;return p};
@@ -1687,4 +1707,11 @@ async function cmDel(id){const r=await cmApi('delete',{room:CM.room,id});if(r.ok
 
 
 function sKeep(){document.querySelectorAll('details[data-sk]').forEach(d=>{d.open=rOpen(d.dataset.sk);d.addEventListener('toggle',()=>rOpenSet(d.dataset.sk,d.open))})}
-</script><script>if('serviceWorker' in navigator)addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})</script></body></html>
+</script><script>if('serviceWorker' in navigator)addEventListener('load',()=>{navigator.serviceWorker.register('/sw.js').catch(()=>{})})</script><script>
+(function(){const root=document.documentElement,vp=document.querySelector('meta[name=viewport]'),vc=vp&&vp.content;
+ function fit(){root.style.setProperty('--appH',innerHeight+'px');try{if(!document.querySelector('.sheet.on,#drawer.on,#agree'))scrollTo(0,0)}catch(e){}}
+ function reset(){if(vp){vp.content='width=device-width,initial-scale=1,maximum-scale=1';requestAnimationFrame(()=>{vp.content=vc})}fit();[80,250,600].forEach(t=>setTimeout(fit,t))}
+ addEventListener('orientationchange',reset);addEventListener('resize',fit);addEventListener('pageshow',fit);fit();
+})();
+</script>
+</body></html>
