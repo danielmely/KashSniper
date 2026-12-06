@@ -1,0 +1,61 @@
+I'm posting this image for posterity so you can see a little of how I interact with Kalshi and to help frame what I'm about to say.
+
+I have been developing, troubleshooting, and reworking a custom automated trading bot I started over 3 months ago. I have worked on this bot almost every waking hour, every day of the week, and even regularly skip nights of sleep because I get in the zone on an update and when I come up for air it's already 9am the next morning so I just keep going; and have made it a normal routine where I sleep every 2 or 3 days to maximize my development time. I do remember to take breaks and eat, etc.; but even when I'm not working on it, I'm thinking about working on it. It has completely consumed my life - so when I tell you that I have tried, to my knowledge, every conceivable trading and betting strategy; I mean it wholeheartedly and to an excessive degree.
+
+Let's get the big statement out of the way, and then I will explain everything in detail:
+
+THE ONLY WAY TO WIN ON KALSHI 15M MARKETS IS TO HAVE TRADING DISCIPLINE, A BUDGET BIG ENOUGH TO SURVIVE THE HITS, AND YOU NEED TO BE CONSISTENT.
+
+Nobody, and I mean NOBODY, can tell you where any market is going to go after you enter a trade. Once you enter, you're just along for the ride. The only thing you can control is when you enter and when you exit. If you're going to play this game you need to internalize this:
+
+The market does not move against you or in your favor. I does not move because you entered or skipped a trade. It does not care. It is a market. Night or day, rain or shine, in sickness and in health, whether you live forever or today is your last day; IT MOVES - with or without you.
+
+Read it again, and again, and again until it is etched into your soul - "The Market Moves."
+
+It's a full sentence. No conjuncture. No if, but, when, only, how... The market moves. Period. Full stop.
+
+Charts and graphs can tell you where it's heading, but not where it's headed. A collection of charts and graphs can only tell you what it's done in the past, but can't tell you what it will do next. If you try to use previous market data to predict the market, undoubtedly you may find some success; but it will be short lived and you will feel defeated when it fails; and defeated even more when it fails again for the second, tenth, ver.479th time. Charts can help you get a feel for what it's capable of, but they cannot help you predict what it's going to do next.
+
+So what actually helps? Real-Time Data. The faster the better. I'm talking a speed at which you're calculating the available CPU power on your rig because you're trying to shave fractions, yes FRACTIONS, of a millisecond off the time the data exists and when your bot knows about it.
+
+And yes, I said Bot. There is no way for a person to react at the speed required to execute trades on markets as tightly efficient as the Kalshi 15m crypto markets. They are one of, if not the most, well maintained and monitored markets on the entire site. You will not find any arbitrage opportunities here.
+
+Why are they so efficient? The order book "knows" before the charts do. The contract pricing on Kalshi updates in real-time in step with the live index price. That is why on that image I shared I have 3 tapes: Green is the API feed from the Kalshi Perps version of the market, Purple is the live index from Kraken Pro's L3 web socket feed, and yellow is the Kalshi spot judgement tape that you see when you use the app or the website.
+
+Ever wonder why the contract prices are going down when the tape is actively moving towards the side dropping in price? That's because the Kraken tape already moved against that position and when the big fluctuations come, the Perp tape followed and agreed. The Judgement tape, however is SLOW; and that's done intentionally to protect Kalshi from losing money on a last second index price strike flip. The judgement tape is a rolling average of the last 60 seconds of prices between those 2 tapes. Even at a distance of ~$20 on average it would take the judgement tape at least 10 full seconds to make it to the strike price and that's if the perp and index tape flip hard.
+
+So unless the price is less than $10 away from the strike line, DO NOT buy the last minute .01 cent "Lottery Ticket". That payout looks big and juicy because it's how Kalshi rakes in even more last minute cash on people trying to hit the Powerball bet at the last minute. However, if the contract price hits .01 cent and there's about 6 minutes left in the market... may the odds be ever in your favor. Still a LOOOONG shot, but at least it's attainable if the price isn't more than ~$125 from strike.
+
+Now that ALL THAT has been said, let me give you what most of you came for; how to actually win on this thing and I'll explain why at the end:
+
+Do not enter on a placement that costs more than .40 cents per contract at the time of entry.
+
+Do not use a stop loss.
+
+Use a Take Profit rule set between .95 - .99 cents
+
+Never increase or decrease the size of your bet within a trading session.
+
+Never enter when the index price is actively trending away from the strike line.
+
+Never make more then 1 entry into a 15m market round.
+
+Do not "top up" with cheaper contracts into a losing position, even if you have funds left for your per round bet.
+
+Do not take a position within the first 5 minutes of a new market; it needs time to settle and the contract pricing is easier to hit in the middle 5 minutes if the market is moving favorably.
+
+Do not take a position in the last 2 minutes of a market unless the judgement tape is VERY close to strike because it needs time to move and time to recover if the price chops the wrong way.
+
+Treat every trade as 1 of the next 1000. Did you win? Interesting. Did you lose? Interesting. No emotion. No revenge trading. No go big or go home. You enter, the market moves, the dust settles, on to the next one.
+
+Here's the breakdown:
+
+At .40 cents or less per contract with hold to settle or TP @.99, a win net's you ~1.5 times your entry bet, minus fees. The Kalshi fees are parabolic so they are highest the closer the price is to .50 but almost non-existent at the .01 and .99 cent ends of the contract price spectrum. Also, at .40 or less per contract, you get more contracts per $1 spent so it increases your upside without making you start upside down.
+
+If you lose a placement at .40 cents or less per contract, then 1 win erases ~1.5 losses, meaning any win ratio greater than 40% will trend positive. We do not use stop losses because a lot of times if you exit on a low price, it will come back to win and you just ate a loss for nothing. The alternative would be a time based stop loss, but we only have a 15m market, so the market cutoff IS the stop loss in our case.
+
+You should break your trading into sessions. Let's say you plan on trading for 8 hours tomorrow. You want to start with a $5 bet. Then for the entire 8 hours tomorrow, you only spend $5, per market, all day. Never more. Never less. This makes the contract sizing even out so the wins can cover the losses meaningfully and so you don't dig yourself into a hole if you win the $1 bets but lose the $40 bets.
+
+As far as when to enter, this is where bot speed comes in. If you can see the index signals moving with any magnitude, the judgement spot is within a reasonable range, with enough time left (but not so much time you need to hope a position holds for over 10 minutes), and the contract prices are still .40 cents or less - full send. There's a solid chance you will still lose, but that's true no matter what price you enter at. This just puts you in the best possible position with favorably priced contracts and the tapes heading in the intended direction.
+
+Even armed with all that, today, I blew the account. Mind you, I only had $10 in there for this most recent round of testing, and I was recklessly testing live because I wanted the real money if the settings held out; but that's just how the market moved. I fundamentally did (mostly) everything right, but I was just on the wrong side of every market swing today. Yesterday, however; the same strategy and discipline put the account up $30 in 9 hours - but keep in mind, my per round budget was $1. If I had been at bat with a $5 budget each round, the account would have been up $150; but with a $10 starting account budget, a $5 round limit wouldn't have survived 2 consecutive losses. And those will happen. A lot. But with this strategy you can nullify 5 losses with 4 wins and be back in the green; and that's a conservative estimate. You can actually erase 5 losses with 1 win if the contracts are cheap enough.

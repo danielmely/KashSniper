@@ -38,6 +38,8 @@ export function settleProb({ spot, target, vol, leftSec, avgSoFar }) {
   return PhiN((mu - target) / Math.sqrt(v));
 }
 // d = distance from target in volatility units (using the averaged-settlement spread); fair = model value of YES in cents
+// How far the index moved over `L` minutes, in units of its typical move over that time (positive = up)
+export const momZ = (now, then, vol, L) => (now > 0 && then > 0 && vol > 0 && L > 0 ? Math.log(now / then) / (vol * Math.sqrt(L / MIN_YEAR)) : null);
 export function ctxOf(spot, target, vol, minutes) {
   if (!(spot > 0 && target > 0 && vol > 0 && minutes > 0)) return null;
   const sd = vol * Math.sqrt(Math.max(20, 60 * minutes - 40) / (MIN_YEAR * 60)), d = Math.log(spot / target) / sd;

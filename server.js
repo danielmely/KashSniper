@@ -502,6 +502,8 @@ app.get("/api/backtest", (req, res) => {
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }
   res.json({ ...r, deep: d, kindInfo: KINDS });
 });
+import { POSTS as REDDIT } from "./reddit.js";
+app.get("/api/admin/reddit", users.requireOwner, (_req, res) => res.json(REDDIT.map((p) => { let text = ""; try { text = fs.readFileSync(path.join(process.cwd(), p.file), "utf8"); } catch {} return { ...p, text }; })));
 import { runSweep } from "./sweep.js";
 let SWEEP = { running: false, p: 0, res: null, err: null };
 try { SWEEP.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), "utf8")); } catch {}

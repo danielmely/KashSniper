@@ -1,0 +1,10 @@
+<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Reddit strategies</title>
+<style>body{font:14px -apple-system,system-ui,sans-serif;margin:0;padding:14px;background:#0e1116;color:#e8ecf1}button{background:#ff4500;color:#fff;border:0;border-radius:10px;padding:12px 16px;font-size:15px;font-weight:700;width:100%;margin-top:10px}.c{background:#171c24;border-radius:12px;padding:12px;margin:10px 0}.m{color:#8b96a5;font-size:12px}.r{padding:7px 0;border-top:1px solid rgba(128,128,128,.25)}details summary{cursor:pointer;color:#8b96a5;margin-top:8px}pre{white-space:pre-wrap;font:12px/1.4 system-ui;color:#c5ccd6}</style></head><body>
+<a href="/" style="color:#8b96a5;text-decoration:none">← Back</a><h3 style="margin:6px 0 8px">Reddit strategies</h3><div id="o" class="m">Loading…</div>
+<script>
+const t=()=>{try{return localStorage.getItem('kc_session')||''}catch(e){return ''}},H={Authorization:'Bearer '+t()},E=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let P=[];
+function use(i){try{localStorage.setItem('kc_sweep_load',JSON.stringify({t:P[i].tester,label:P[i].title}))}catch(e){}location.href='/'}
+(async()=>{try{const r=await fetch('/api/admin/reddit',{headers:H});if(!r.ok){document.getElementById('o').textContent='Owner only.';return}P=await r.json();
+document.getElementById('o').innerHTML=P.map((p,i)=>'<div class="c"><b style="font-size:16px">'+E(p.title)+'</b><div style="margin:6px 0">'+E(p.summary)+'</div>'+p.rules.map(x=>'<div class="r"><b>'+E(x[0])+'</b><div class="m">Bot: '+E(x[1])+'</div></div>').join('')+'<div class="m" style="margin-top:8px"><b>Not matched exactly</b></div>'+p.gaps.map(g=>'<div class="m" style="margin-top:4px">• '+E(g)+'</div>').join('')+'<button onclick="use('+i+')">Open as custom bot ›</button><details><summary>Original post</summary><pre>'+E(p.text)+'</pre></details></div>').join('')||'No posts yet.'}catch(e){document.getElementById('o').textContent='Owner only.'}})();
+</script></body></html>
