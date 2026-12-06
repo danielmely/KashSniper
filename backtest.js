@@ -2,7 +2,7 @@
 // so a person can see how a kind of bet would have done. Nothing is tuned on the data (no look-ahead): every rule is fixed in advance.
 // Prices include a 1-cent slippage and Kalshi's taker fee, exactly like the strategy engine.
 import { MISSING, B_LEN } from "./history.js";
-import { feeC, SLIP, ctxOf, passes, volFromB, momZ } from "./strategy.js";
+import { feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt } from "./strategy.js";
 
 const DAY = 86400, MAX_BET = 250; // a single bet is capped at $250: these markets are thin, so a bigger order would move the price
 export const KINDS = {
@@ -11,9 +11,10 @@ export const KINDS = {
   trend: { label: "Trend", desc: "Bet the side Bitcoin is already on, only when it is well clear of the target." },
   gap: { label: "Value gap", desc: "Bet only when a Bitcoin fair-value model says the price is at least 8¢ too low." },
   cheap: { label: "Cheap + momentum", desc: "Buy the cheap side (40¢ or less) only when Bitcoin is already moving toward it and is not too far from the target." },
+  rsi: { label: "RSI pullback", desc: "Buy YES when the 1-minute RSI crosses above 50 and the 5-minute RSI is 60 or more (NO is the mirror). Sells if the 1-minute RSI turns back against you." },
   flip: { label: "Quick flip", desc: "Buy a near 50/50 side and sell as soon as it gains 6¢." },
 };
-export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
+export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
 const sideP = (y, side) => (side === "yes" ? y : 100 - y);
 function pick(kind, s, k, o) {
   const y = s.p[k]; if (y === MISSING) return null;
@@ -28,6 +29,11 @@ function pick(kind, s, k, o) {
     const dog = y >= 50 ? "no" : "yes", sp = sideP(y, dog); if (!ok(dog) || !inb(sp)) return null;
     return (dog === "yes" ? mz : -mz) >= q.mz ? { side: dog } : null;
   }
+  if (kind === "rsi") { // RSI crossing, on closed one-minute and five-minute candles built from the stored index prices
+    const r1 = rsiAt(s.b, k, q.p, 1), r0 = rsiAt(s.b, k + 1, q.p, 1), r5 = rsiAt(s.b, k, q.p5, 5); if (r1 === null || r0 === null || r5 === null) return null;
+    const side = r0 <= 50 && r1 > 50 && r5 >= q.c5 ? "yes" : r0 >= 50 && r1 < 50 && r5 <= 100 - q.c5 ? "no" : null;
+    return side && ok(side) && inb(sideP(y, side)) ? { side, rsi: { x: q.x1, p: q.p } } : null;
+  }
   const cx = s._cx || (s._cx = []); let ctx = cx[k]; if (ctx === undefined) { const vol = s.b && volFromB(s.b, k); ctx = cx[k] = vol ? ctxOf(s.b[k], s.tg, vol, k) : null; } // computed once per market and minute
   if (!ctx) return null;
   if (kind === "trend") { const side = ctx.d >= 0 ? "yes" : "no", sp = sideP(y, side); return ok(side) && inb(sp) && passes({ id: "far", z: q.z }, side, ctx, sp) ? { side } : null; }
@@ -39,14 +45,15 @@ function pick(kind, s, k, o) {
   return null;
 }
 // One bet: returns { cost (cents per contract incl. fee), pnl (cents per contract), win } or null. tp = sell once it has gained this many cents; sl = sell once it has lost this many.
-function settle(s, k, side, tp, sl, slip, tpAbs) {
+function settle(s, k, side, tp, sl, slip, tpAbs, rsx) {
   const sp = sideP(s.p[k], side), c = sp + slip; if (c >= 99) return null;
   if (tpAbs) tp = tpAbs - c > 0 ? tpAbs - c : 0; // sell when the price reaches this many cents
   const cost = c + feeC(c), won = side === "yes" ? s.won : !s.won;
   if ((tp && c + tp > 99) ) tp = 0;
-  if (tp || sl) for (let j = k - 1; j >= 1; j--) {
+  if (tp || sl || rsx) for (let j = k - 1; j >= 1; j--) {
     if (s.p[j] === MISSING) continue; const sj = sideP(s.p[j], side);
     if (sl && sj <= c - sl) { const ex = Math.max(0, sj - slip); return { cost, pnl: ex - feeC(ex) - cost, win: false }; }
+    if (rsx) { const r = rsiAt(s.b, j, rsx.p, 1); if (r !== null && (side === "yes" ? r < rsx.x : r > 100 - rsx.x)) { const ex = Math.max(0, sj - slip); return { cost, pnl: ex - feeC(ex) - cost, win: ex - feeC(ex) > cost }; } } // the index turned back against the bet
     if (tp && sj >= c + tp) { const ex = sj - slip; return { cost, pnl: ex - feeC(ex) - cost, win: true }; }
   }
   return { cost, pnl: (won ? 100 : 0) - cost, win: won };
@@ -63,8 +70,8 @@ export const inHours = (from, to, ms) => { if (from === null || to === null || f
 const clamp = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
 export function normalize(o = {}) {
   const kinds = (o.kinds || []).filter((k) => KINDS[k]);
-  const mins = [].concat(o.minutes ?? 4).map((x) => Math.round(clamp(x, 1, 14, 4))); const minutes = [...new Set(mins)].sort((a, b) => b - a).slice(0, 6);
-  const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "cheap") { kp[k].mom = Math.round(clamp(kp[k].mom, 1, 6, 2)); kp[k].mz = clamp(kp[k].mz, 0, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.2, 5, 1.5); } if (k === "trend") kp[k].z = clamp(kp[k].z, 0.1, 10, DEF[k].z); kp[k].lo = clamp(kp[k].lo, 1, 99, DEF[k].lo); kp[k].hi = clamp(kp[k].hi, 1, 99, DEF[k].hi); }
+  const mins = [].concat(o.minutes ?? 4).map((x) => Math.round(clamp(x, 1, 14, 4))); const minutes = [...new Set(mins)].sort((a, b) => b - a).slice(0, 10);
+  const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "rsi") { kp[k].p = Math.round(clamp(kp[k].p, 2, 30, 14)); kp[k].p5 = Math.round(clamp(kp[k].p5, 2, 30, 4)); kp[k].c5 = clamp(kp[k].c5, 50, 95, 60); kp[k].x1 = clamp(kp[k].x1, 5, 50, 45); kp[k].spread = clamp(kp[k].spread, 0, 50, 3); kp[k].maxPos = Math.round(clamp(kp[k].maxPos, 1, 50, 3)); } if (k === "cheap") { kp[k].mom = Math.round(clamp(kp[k].mom, 1, 6, 2)); kp[k].mz = clamp(kp[k].mz, 0, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.2, 5, 1.5); } if (k === "trend") kp[k].z = clamp(kp[k].z, 0.1, 10, DEF[k].z); kp[k].lo = clamp(kp[k].lo, 1, 99, DEF[k].lo); kp[k].hi = clamp(kp[k].hi, 1, 99, DEF[k].hi); }
   return {
     days: Math.round(clamp(o.days, 1, 365, 30)), amount: clamp(o.amount, 1, 1e7, 100), kinds, minutes, kp,
     sides: ["yes", "no"].includes(o.sides) ? o.sides : "both",
@@ -73,6 +80,7 @@ export function normalize(o = {}) {
     stack: { on: !!(o.stack && o.stack.on), z: clamp((o.stack || {}).z, 0.1, 10, 1.8), pct: clamp((o.stack || {}).pct, 1, 100, 5) },
     tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),
+    qty: Math.round(clamp(o.qty, 0, 1000, 0)),
     tpAbs: o.tpAbs === null || o.tpAbs === undefined || o.tpAbs === "" || !Number(o.tpAbs) ? 0 : clamp(o.tpAbs, 50, 99, 0),
     sizing: o.sizing === "martingale" || o.sizing === "kelly" ? o.sizing : "", mgMult: clamp(o.mgMult, 1.1, 5, 2), mgMax: Math.round(clamp(o.mgMax, 1, 10, 4)), kFrac: clamp(o.kFrac, 0.05, 1, 0.25),
   };
@@ -95,7 +103,7 @@ export function backtest(samples, opts = {}) {
       let placed = null;
       for (const k of minutes) {
         const pk = pick(kd, s, k, oo); if (!pk) continue;
-        const tp = o.tp === null ? (pk.tp || 0) : o.tp, r = settle(s, k, pk.side, tp, o.sl, o.slip, o.tpAbs); if (!r) continue;
+        const tp = o.tp === null ? (pk.tp || 0) : o.tp, r = settle(s, k, pk.side, tp, o.sl, o.slip, o.tpAbs, pk.rsi); if (!r) continue;
         placed = r; break;
       }
       if (!placed) continue;
@@ -106,7 +114,7 @@ export function backtest(samples, opts = {}) {
         const pw = (st.w + unit * 30) / (st.n + 30), f = (pw - unit) / (1 - unit); // pw: estimated win chance, unit: cost of a $1 contract
         if (f <= 0) continue; stake = bal * Math.min(1, f * o.kFrac);
       }
-      stake = Math.min(stake, o.maxBet); const n = Math.floor(stake / unit);
+      stake = Math.min(stake, o.maxBet); const n = o.qty > 0 ? Math.min(o.qty, Math.floor(Math.min(bal, o.maxBet) / unit)) : Math.floor(stake / unit); // qty = a fixed number of contracts
       if (n < 1) continue; // stake smaller than one contract
       const pnl = n * r.pnl / 100, used = n * unit;
       bal += pnl; trades++; staked += used; if (r.win) wins++;

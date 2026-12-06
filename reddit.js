@@ -20,4 +20,26 @@ export const POSTS = [
       "Discipline and bankroll size (his main point) are up to you: he blew a $10 account at $5 a bet. Start with a bankroll of at least 20 bets.",
     ],
   },
+  {
+    id: "rsi-pullback", title: "RSI Pullback", file: "reddit/rsi-pullback.txt",
+    summary: "Momentum entries on RSI crosses: buy YES when the 1-minute RSI crosses above 50 with the 5-minute RSI at 60 or more (NO is the mirror), between 3 and 10 minutes left, asks 30-70¢. Exits when the 1-minute RSI turns back against it or a 25¢ loss.",
+    tester: { coin: "BTC", days: 365, amount: 100, kinds: ["rsi"], minutes: [10, 9, 8, 7, 6, 5, 4, 3], pct: 5, sides: "both", sizeMode: "fixed", fixed: 5, qty: 5, maxBet: 5, slip: 2, tp: null, tpAbs: 0, sl: 25, dayStop: 0, ddStop: 0, hrFrom: null, hrTo: null, kp: { rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 } }, stack: { on: false }, sizing: "" },
+    rules: [
+      ["Rule 1: sell everything at -25 or worse", "Stop loss at 25¢ below your entry price per contract. The post does not say if -25 is cents, dollars or percent; cents per contract is the only reading that can happen with $5 bets. Change it under Stop loss."],
+      ["Rule 2: sell YES if 1-minute RSI is below 45", "Built in (sell level 45)."],
+      ["Rule 3: sell NO if 1-minute RSI is above 55", "Built in (the mirror, 100 minus 45)."],
+      ["Enter only with no position or order in the market", "One entry per market, built in."],
+      ["Fewer than 3 positions open", "Most positions open at once = 3 (paper and live bots; the tester settles each market on its own)."],
+      ["3 to 10 minutes to expiry", "Checks 10, 9, 8, 7, 6, 5, 4 and 3 minutes left (once a minute, not every 30 seconds)."],
+      ["Spread 3¢ or less, ask between 30¢ and 70¢", "Ask range 30-70¢ is in the tester too. The spread limit works in paper and live bots only (no spread data in the history)."],
+      ["Rule 4: buy 5 YES if 1-min RSI crosses above 50 and 5-min RSI is 60 or more", "Built in."],
+      ["Rule 5: buy 5 NO if 1-min RSI crosses below 50 and 5-min RSI is 40 or less", "Built in."],
+      ["5 contracts, $5 per market, one entry", "Fixed 5 contracts per bet, biggest bet $5."],
+    ],
+    gaps: [
+      "The post uses Coinbase BTC-USD candles. KashCow uses its own index price, sampled each minute, which should be close but not identical.",
+      "The stored history only holds 30 minutes of prices per market, so the tester builds the 5-minute RSI from just 4 candles (not 14) and may fire at different times than the real strategy. Paper and live bots can use the full 14: raise the 5-minute RSI length to 14 in Fine-tuning, and expect them to wait about 75 minutes after each restart before the first bet.",
+      "It checks once a minute, not every 30 seconds.",
+    ],
+  },
 ];

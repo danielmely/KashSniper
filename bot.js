@@ -3,7 +3,7 @@
 // Everything is logged so the profit and loss shows whether the strategy's edge survives real trading.
 import fs from "fs";
 import path from "path";
-import { feeC, SLIP, ctxOf, passes, filterText, momZ } from "./strategy.js";
+import { feeC, SLIP, ctxOf, passes, filterText, momZ, rsi } from "./strategy.js";
 import { normalize, inHours, DEF, KINDS } from "./backtest.js";
 
 const FILE = (id = "custom") => path.join(process.env.DATA_DIR || "./data", id === "custom" ? "bot.json" : "bot-" + id + ".json");
@@ -34,7 +34,7 @@ export function cleanCfg(o = {}, base = PRESETS.trend15.cfg) {
   const kp = {}; for (const k of new Set([...Object.keys(base.kp || {}), ...Object.keys(o.kp || {})])) kp[k] = { ...(base.kp || {})[k], ...(o.kp || {})[k] };
   const n = normalize({ ...base, ...o, kp, minutes: o.minutes ?? base.minutes });
   const st = { on: false, z: 1.8, pct: 5, ...(base.stack || {}), ...(o.stack || {}) }, c = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
-  return { kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, tpAbs: n.tpAbs, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac };
+  return { kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, qty: n.qty, tpAbs: n.tpAbs, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac };
 }
 export function newState(start = 100, key = "trend15") {
   return { v: 1, mode: "preset", preset: key, cfg: cleanCfg({}, PRESETS[key].cfg), enabled: false, runDays: null, run: null, startBalance: start, cash: start, realized: 0, lots: [], trades: [], plans: {}, log: [], dailyLossPct: 10, day: { key: "", startEquity: start, pnl: 0, halted: false }, seq: 0 };
@@ -106,7 +106,11 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     note(now, `Bought ${contracts} ${plan.side.toUpperCase()} at ${ask}¢ (part ${j + 1}, ${plan.minutes - j} min left).`);
   }
 
-  const spotH = [];
+  const spotH = []; // index price about every 10 s for the last ~80 min (lost on a restart: RSI bets wait until it has refilled)
+  const closeAt = (tt) => { for (let i = spotH.length - 1; i >= 0; i--) if (spotH[i][0] <= tt) return tt - spotH[i][0] <= 90000 ? spotH[i][1] : null; return null; };
+  function rsiNow(now, period, stepMin, back = 0) { // RSI of the closed candles only: each close is the price at the last candle boundary
+    const sm = stepMin * 60000, last = Math.floor(now / sm) * sm - back * sm, c = []; for (let i = period; i >= 0; i--) { const v = closeAt(last - i * sm); if (!v) return null; c.push(v); } return rsi(c, period);
+  }
   function step(now, mkt, results = {}) {
     rollDay(now);
     if (S.enabled && S.run && !S.run.done && now >= S.run.until) { // a timed paper run is over: stop taking new bets (open ones still settle)
@@ -122,19 +126,20 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
       } else if ((now - lot.close) / 1000 > VOID_AFTER) { closeLot(lot, now, "voided", null, ((lot.contracts - lot.soldCnt) * lot.entry) / 100); note(now, `${lot.ticker} never reported a result: refunded.`); }
     }
     if (!mkt) return;
-    if (mkt.spot > 0) { spotH.push([now, mkt.spot]); while (spotH.length && now - spotH[0][0] > 400000) spotH.shift(); } // a few minutes of index prices, for the Cheap + momentum bet
+    if (mkt.spot > 0 && (!spotH.length || now - spotH[spotH.length - 1][0] >= 10000)) { spotH.push([now, mkt.spot]); while (spotH.length && now - spotH[0][0] > 5000000) spotH.shift(); } // a few minutes of index prices, for the Cheap + momentum bet
     const left = (mkt.close - now) / 1000;
     // 2. take profit / stop loss on this market's open positions
     if (left > 5) for (const lot of [...S.lots]) {
-      if (lot.ticker !== mkt.ticker || (lot.tp === null && !(lot.sl > 0))) continue;
+      if (lot.ticker !== mkt.ticker || (lot.tp === null && !(lot.sl > 0) && !lot.rsiX)) continue;
       const bid = lot.side === "yes" ? 100 - mkt.noAsk : 100 - mkt.yesAsk;
       const hitTp = lot.tp !== null && bid >= lot.tp, hitSl = !hitTp && lot.sl > 0 && bid <= lot.sl;
-      if (!hitTp && !hitSl) continue;
+      const hitRsi = !hitTp && !hitSl && lot.rsiX && (() => { const r = rsiNow(now, lot.rsiP || 14, 1); return r !== null && (lot.side === "yes" ? r < lot.rsiX : r > 100 - lot.rsiX); })();
+      if (!hitTp && !hitSl && !hitRsi) continue;
       const left0 = lot.contracts - lot.soldCnt, cnt = hitTp && lot.half ? Math.max(1, Math.floor(lot.contracts / 2)) : left0, n = Math.min(cnt, left0);
       const money = (n * bid) / 100 - (n * feeC(bid)) / 100;
       lot.soldCnt += n; lot.proceeds += money; S.cash += money; lot.tp = null; if (hitSl) lot.sl = 0;
-      note(now, `Sold ${n} ${lot.side.toUpperCase()} at ${bid}¢ (${hitTp ? "target hit" : "stop loss"}).`);
-      if (lot.soldCnt >= lot.contracts) closeLot(lot, now, hitTp ? "target hit" : "stop loss", null, 0);
+      note(now, `Sold ${n} ${lot.side.toUpperCase()} at ${bid}¢ (${hitTp ? "target hit" : hitSl ? "stop loss" : "RSI turned against it"}).`);
+      if (lot.soldCnt >= lot.contracts) closeLot(lot, now, hitTp ? "target hit" : hitSl ? "stop loss" : "RSI exit", null, 0);
     }
     // 3. entries
     if (!S.enabled) return;
@@ -163,6 +168,12 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     if (kind === "favorite") return ok(fav) && inb(spOf(fav)) ? { side: fav } : null;
     if (kind === "longshot") return ok(dog) && inb(spOf(dog)) ? { side: dog } : null;
     if (kind === "flip") return ok(fav) && inb(spOf(fav)) ? { side: fav, tp: q.tp } : null;
+    if (kind === "rsi") {
+      if (ya + na - 100 > q.spread || S.lots.length >= q.maxPos) return null; // spread too wide, or already holding the most positions allowed
+      const r1 = rsiNow(Date.now(), q.p, 1), r0 = rsiNow(Date.now(), q.p, 1, 1), r5 = rsiNow(Date.now(), q.p5, 5); if (r1 === null || r0 === null || r5 === null) return null;
+      const side = r0 <= 50 && r1 > 50 && r5 >= q.c5 ? "yes" : r0 >= 50 && r1 < 50 && r5 <= 100 - q.c5 ? "no" : null;
+      return side && ok(side) && inb(spOf(side)) ? { side, rsi: { x: q.x1, p: q.p } } : null;
+    }
     const c = ctxOf(mkt.spot, mkt.target, mkt.vol, m); if (!c) return null;
     if (kind === "cheap") { const L = Math.round(q.mom || 2), want = Date.now() - L * 60000, then = [...spotH].reverse().find((x) => x[0] <= want + 8000 && x[0] >= want - 60000); if (!then) return null; const mz = momZ(mkt.spot, then[1], mkt.vol, L), dog = ya >= 50 ? "no" : "yes", sp = spOf(dog); if (mz === null || Math.abs(c.d) > q.near || !ok(dog) || !inb(sp)) return null; return (dog === "yes" ? mz : -mz) >= q.mz ? { side: dog } : null; }
     if (kind === "trend") { const side = c.d >= 0 ? "yes" : "no"; return ok(side) && inb(spOf(side)) && passes({ id: "far", z: q.z }, side, c, spOf(side)) ? { side } : null; }
@@ -180,13 +191,13 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     if (C.sizing === "martingale") stake *= Math.pow(C.mgMult || 2, Math.min(z.streak, C.mgMax || 4)); // bigger after each loss in a row
     else if (C.sizing === "kelly") { const pw = (z.w + unit * 30) / (z.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return note(now, `${KINDS[kind].label} at ${m} min: Kelly sizing sees no edge yet, so no bet.`); stake = equity() * Math.min(1, f * (C.kFrac || 0.25)); }
     stake = Math.min(stake, C.maxBet, S.cash);
-    const contracts = Math.floor(stake / unit);
+    const contracts = C.qty > 0 ? Math.min(C.qty, Math.floor(Math.min(S.cash, C.maxBet) / unit)) : Math.floor(stake / unit);
     if (contracts < 1) return note(now, `${KINDS[kind].label} at ${m} min: stake $${stake.toFixed(2)} is less than one contract.`);
     const fee = (contracts * feeC(ask)) / 100, cost = (contracts * ask) / 100 + fee;
     if (cost > S.cash + 1e-9) return note(now, `${KINDS[kind].label} at ${m} min: not enough cash.`);
     const tpx = C.tp === null ? pk.tp || 0 : C.tp, tp = C.tpAbs > ask + 1 ? C.tpAbs : tpx && ask + tpx <= 99 ? ask + tpx : null, sl = C.sl > 0 && ask - C.sl >= 1 ? ask - C.sl : 0;
     S.cash -= cost;
-    S.lots.push({ id: ++S.seq, ticker: mkt.ticker, close: mkt.close, side: pk.side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
+    S.lots.push({ id: ++S.seq, ticker: mkt.ticker, close: mkt.close, side: pk.side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, rsiX: pk.rsi ? pk.rsi.x : 0, rsiP: pk.rsi ? pk.rsi.p : 0, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
     note(now, `Bought ${contracts} ${pk.side.toUpperCase()} at ${ask}¢ (${KINDS[kind].label}${key === "trend2" ? " 2nd bet" : ""}, ${m} min left).`);    try { onEntry({ ticker: mkt.ticker, close: mkt.close, side: pk.side, ask, tier: key, kind, minute: m }); } catch {}
   }
   function presetEntries(now, mkt, left) {

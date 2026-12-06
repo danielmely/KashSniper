@@ -40,6 +40,19 @@ export function settleProb({ spot, target, vol, leftSec, avgSoFar }) {
 // d = distance from target in volatility units (using the averaged-settlement spread); fair = model value of YES in cents
 // How far the index moved over `L` minutes, in units of its typical move over that time (positive = up)
 export const momZ = (now, then, vol, L) => (now > 0 && then > 0 && vol > 0 && L > 0 ? Math.log(now / then) / (vol * Math.sqrt(L / MIN_YEAR)) : null);
+// RSI (Wilder) of a list of closing prices, oldest first; needs at least period + 1 closes
+export function rsi(c, period) {
+  if (!c || c.length < period + 1 || c.some((x) => !(x > 0))) return null;
+  let g = 0, l = 0; for (let i = 1; i <= period; i++) { const d = c[i] - c[i - 1]; if (d >= 0) g += d; else l -= d; }
+  g /= period; l /= period;
+  for (let i = period + 1; i < c.length; i++) { const d = c[i] - c[i - 1]; g = (g * (period - 1) + Math.max(0, d)) / period; l = (l * (period - 1) + Math.max(0, -d)) / period; }
+  return l === 0 ? (g === 0 ? 50 : 100) : 100 - 100 / (1 + g / l);
+}
+// RSI from the stored per-minute index prices (slot k = k minutes before close). step = candle length in minutes (1 or 5), candles close at k, k+step, ...
+export function rsiAt(b, k, period, step) {
+  const c = []; for (let i = period; i >= 0; i--) { const v = b[k + i * step]; if (!(v > 0)) return null; c.push(v); }
+  return rsi(c, period);
+}
 export function ctxOf(spot, target, vol, minutes) {
   if (!(spot > 0 && target > 0 && vol > 0 && minutes > 0)) return null;
   const sd = vol * Math.sqrt(Math.max(20, 60 * minutes - 40) / (MIN_YEAR * 60)), d = Math.log(spot / target) / sd;
