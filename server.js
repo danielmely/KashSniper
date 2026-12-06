@@ -785,9 +785,10 @@ async function tgDaily() {
   for (const uid of tg.linkedUids()) {
     try {
       if (tg.status(uid).prefs.daily === false) continue;
-      const r = await reportFor({ uidOverride: uid, query: { from: start - D, to: start - 1, tz: 300, show: "both" }, headers: {} }), t = r.totals;
-      if (!t.trades) continue;
-      await tg.send(uid, "daily", `📊 Yesterday: ${t.pnl < 0 ? "-" : "+"}$${Math.abs(t.pnl).toFixed(2)} · ${t.trades} trades (${t.wins}W ${t.losses}L)`);
+      const line = async (show, tag) => { const t = (await reportFor({ uidOverride: uid, query: { from: start - D, to: start - 1, tz: 300, show }, headers: {} })).totals; return t.trades ? `${tag}: ${t.pnl < 0 ? "-" : "+"}$${Math.abs(t.pnl).toFixed(2)} · ${t.trades} trades (${t.wins}W ${t.losses}L)` : ""; }; // live and paper are reported apart so the live line matches the Kalshi account
+      const L = users.hasKalshiKey(uid) ? await line("live", "💵 Live") : "", P = await line("paper", "🧪 Paper");
+      if (!L && !P) continue;
+      await tg.send(uid, "daily", "📊 Yesterday\n" + [L, P].filter(Boolean).join("\n"));
     } catch {}
   }
 }
