@@ -781,7 +781,7 @@ function sweepLoad(){let x=null;try{x=JSON.parse(localStorage.getItem('kc_sweep_
  CFG.tCoin=x.coin||'BTC';CFG.tDays=365;CFG.tAmt=1000;CFG.tKinds=[x.kind];CFG.tMins=[x.min];CFG.tPct=5;
  CFG.tA={sides:x.side,sizeMode:'fixed',fixed:5,maxBet:250,sl:0,dayStop:0,ddStop:0,hrFrom:null,hrTo:null,kp:{},stack:{on:false},tp:null};saveCfg();closePresets();openCustom();$('tAmt').value=CFG.tAmt;tControls();tAdv();tHist();tGo(0);$('csheet').scrollTo(0,0);cmToast('Loaded: '+x.coin+' '+(x.label||x.kind)+', '+x.min+' min left. Tap Save bot at the bottom to keep it.')}
 const KINDS_OK=['favorite','longshot','trend','gap','flip'];
-try{if(localStorage.getItem('kc_sweep_load'))setTimeout(sweepLoad,3500)}catch(e){}
+try{if(localStorage.getItem('kc_sweep_load')){let n=0;const iv=setInterval(()=>{n++;if(n>150){clearInterval(iv);return}if(document.getElementById('splash')||!document.getElementById('csheet')||typeof openCustom!=='function')return;clearInterval(iv);sweepLoad()},100)}}catch(e){}
 function savedToTester(id){const m=S.bots[id]&&S.bots[id].meta;if(!m)return;const t=m.tester;
  CFG.tCoin=t.coin||'BTC';CFG.tDays=t.days||30;CFG.tAmt=t.amount||100;CFG.tKinds=(t.kinds||[]).slice();CFG.tMins=(t.minutes||[4]).slice();CFG.tPct=t.pct||5;
  CFG.tA={sides:t.sides,sizeMode:t.sizeMode,fixed:t.fixed,maxBet:t.maxBet,slip:t.slip,sl:t.sl||0,dayStop:t.dayStop||0,ddStop:t.ddStop||0,hrFrom:t.hrFrom,hrTo:t.hrTo,kp:JSON.parse(JSON.stringify(t.kp||{})),stack:{...(t.stack||{on:false})}};
