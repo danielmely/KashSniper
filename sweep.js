@@ -20,5 +20,5 @@ export async function runSweep(samplesOf, coins, { days = 365, now = Date.now(),
     }
   }
   rows.sort((x, y) => (y.holds - x.holds) || (y.pnl - x.pnl));
-  return { at: now, days, minTrades: MIN_TRADES, tested: done, profitable: rows.filter((r) => r.pnl > 0).length, holds: rows.filter((r) => r.holds).length, top: rows.slice(0, 40), worst: [...rows].sort((x, y) => x.pnl - y.pnl).slice(0, 5) };
+  return { at: now, days, minTrades: MIN_TRADES, tested: done, profitable: rows.filter((r) => r.pnl > 0).length, holds: rows.filter((r) => r.holds).length, top: rows.slice(0, 40), worst: [...rows].sort((x, y) => x.pnl - y.pnl).slice(0, 5), all: rows.map((r) => ({ ...r, win: +r.win.toFixed(4), roi: +r.roi.toFixed(4), pnl: Math.round(r.pnl), older: Math.round(r.older), recent: Math.round(r.recent), span: undefined })) };
 }

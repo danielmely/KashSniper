@@ -161,6 +161,7 @@ button,input,select,textarea{font-family:inherit}
 body{height:var(--appH,100dvh)!important}
 main{overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 .sheet{padding-left:env(safe-area-inset-left);padding-right:env(safe-area-inset-right)}
+#drawer .drawer{min-width:min(310px,90vw)!important}.bal .brow{gap:16px}.bal .brow .bv{flex:none}.bal .brow select{margin-left:auto}
 .drawer{padding-left:max(12px,env(safe-area-inset-left))!important;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
 @media (orientation:landscape) and (max-height:600px){
  body{padding-top:max(4px,env(safe-area-inset-top))!important;padding-bottom:max(8px,env(safe-area-inset-bottom))!important}
@@ -1598,6 +1599,13 @@ addEventListener('resize',()=>{if($('cdsheet').classList.contains('on'))chDraw()
   if(e.cancelable)e.preventDefault();st.x2=t.clientX;show(Math.max(0,t.clientX),innerWidth)},{passive:false});
  const end=()=>{if(!st)return;const ok=st.on&&(st.x2||0)>=innerWidth*.5;st=null;hide();if(ok)goBack()};
  document.addEventListener('touchend',end);document.addEventListener('touchcancel',()=>{st=null;hide()});
+})();
+// On the home page, a left-to-right swipe anywhere opens the side menu.
+(function(){
+ let s=null;const home=()=>!document.getElementById('agree')&&!document.querySelector('.sheet.on,#drawer.on,#mdrawer.on');
+ document.addEventListener('touchstart',e=>{s=e.touches.length===1&&home()?{x:e.touches[0].clientX,y:e.touches[0].clientY,t:Date.now()}:null},{passive:true});
+ document.addEventListener('touchend',e=>{if(!s)return;const t=e.changedTouches[0],dx=t.clientX-s.x,dy=t.clientY-s.y,ok=dx>=70&&dx>Math.abs(dy)*2&&Date.now()-s.t<900&&home();s=null;if(ok){try{hap('light')}catch(_){}openMenu()}});
+ document.addEventListener('touchcancel',()=>{s=null});
 })();
 
 const adBots=x=>{const b=x.bots||{live:[],paper:[]},l=(b.live||[]).length?'<div style="font-size:12.5px;margin-top:6px;color:#ff9500"><b>Live:</b> '+b.live.map(esc).join(', ')+'</div>':'',p=(b.paper||[]).length?'<div style="font-size:12.5px;margin-top:4px;color:var(--b)"><b>Paper:</b> '+b.paper.map(esc).join(', ')+'</div>':'';return l+p};
