@@ -2,7 +2,7 @@
 // so a person can see how a kind of bet would have done. Nothing is tuned on the data (no look-ahead): every rule is fixed in advance.
 // Prices include a 1-cent slippage and Kalshi's taker fee, exactly like the strategy engine.
 import { MISSING, B_LEN } from "./history.js";
-import { feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt } from "./strategy.js";
+import { feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt, dirOf, DAY_KINDS } from "./strategy.js";
 
 const DAY = 86400, MAX_BET = 250; // a single bet is capped at $250: these markets are thin, so a bigger order would move the price
 export const KINDS = {
@@ -11,12 +11,17 @@ export const KINDS = {
   trend: { label: "Trend", desc: "Bet the side Bitcoin is already on, only when it is well clear of the target." },
   gap: { label: "Value gap", desc: "Bet only when a Bitcoin fair-value model says the price is at least 8¢ too low." },
   cheap: { label: "Cheap + momentum", desc: "Buy the cheap side (40¢ or less) only when Bitcoin is already moving toward it and is not too far from the target." },
+  bb: { label: "Bollinger bands", desc: "Bets on a snap back (or a break out) when the price moves outside its recent Bollinger band." },
+  macd: { label: "MACD cross", desc: "Buys YES when MACD crosses up through its signal line, NO when it crosses down." },
+  breakout: { label: "Range breakout", desc: "Buys YES when the price breaks above the last 10-20 minutes' high, NO when it breaks below the low." },
+  adx: { label: "Strong trend (ADX)", desc: "Trades with the trend (YES up, NO down) only when the trend is strong." },
+  level: { label: "Round-number levels", desc: "Bets the price bounces off (or breaks through) round levels like $100,000." },
   dip: { label: "Price dip buy", desc: "Buy a chosen side (YES by default) whenever its price is in a low band, e.g. 30-50¢, and sell when it recovers (set the sell price)." },
   panic: { label: "Panic fade", desc: "When the price jumps or drops sharply in a minute, bet against the move and sell when it gives that move back." },
   rsi: { label: "RSI pullback", desc: "Buy YES when the 1-minute RSI crosses above 50 and the 5-minute RSI is 60 or more (NO is the mirror). Sells if the 1-minute RSI turns back against you." },
   flip: { label: "Quick flip", desc: "Buy a near 50/50 side and sell as soon as it gains 6¢." },
 };
-export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
+export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
 const sideP = (y, side) => (side === "yes" ? y : 100 - y);
 function pick(kind, s, k, o) {
   const y = s.p[k]; if (y === MISSING) return null;
@@ -30,6 +35,11 @@ function pick(kind, s, k, o) {
     const mz = momZ(s.b[k], s.b[k + L], vol, L), ctx = ctxOf(s.b[k], s.tg, vol, k); if (mz === null || !ctx || Math.abs(ctx.d) > q.near) return null;
     const dog = y >= 50 ? "no" : "yes", sp = sideP(y, dog); if (!ok(dog) || !inb(sp)) return null;
     return (dog === "yes" ? mz : -mz) >= q.mz ? { side: dog } : null;
+  }
+  if (DAY_KINDS.includes(kind)) { // day-trading signals on the per-minute index prices
+    const need = kind === "bb" ? q.n : kind === "macd" ? q.slow + q.sig + 1 : kind === "breakout" ? q.n + 1 : kind === "adx" ? 2 * q.p + 2 : 2, len = Math.round(need);
+    if (k + len > B_LEN) return null; const c = []; for (let i = len - 1; i >= 0; i--) c.push(s.b[k + i]);
+    const d = dirOf(kind, c, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(sideP(y, side)) ? { side } : null;
   }
   if (kind === "dip") { for (const side of ["yes", "no"]) { const sp = sideP(y, side); if (ok(side) && inb(sp)) return { side }; } return null; } // first allowed side whose price is in the band (YES first)
   if (kind === "panic") { // the price moved sharply over the last `win` minutes: bet the other way and aim to win back what it moved
@@ -79,7 +89,12 @@ const clamp = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Mat
 export function normalize(o = {}) {
   const kinds = (o.kinds || []).filter((k) => KINDS[k]);
   const mins = [].concat(o.minutes ?? 4).map((x) => Math.round(clamp(x, 1, 14, 4))); const minutes = [...new Set(mins)].sort((a, b) => b - a).slice(0, 10);
-  const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "panic") { kp[k].thr = clamp(kp[k].thr, 1, 50, 5); kp[k].win = Math.round(clamp(kp[k].win, 1, 5, 1)); } if (k === "rsi") { kp[k].p = Math.round(clamp(kp[k].p, 2, 30, 14)); kp[k].p5 = Math.round(clamp(kp[k].p5, 2, 30, 4)); kp[k].c5 = clamp(kp[k].c5, 50, 95, 60); kp[k].x1 = clamp(kp[k].x1, 5, 50, 45); kp[k].spread = clamp(kp[k].spread, 0, 50, 3); kp[k].maxPos = Math.round(clamp(kp[k].maxPos, 1, 50, 3)); } if (k === "cheap") { kp[k].mom = Math.round(clamp(kp[k].mom, 1, 6, 2)); kp[k].mz = clamp(kp[k].mz, 0, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.2, 5, 1.5); } if (k === "trend") kp[k].z = clamp(kp[k].z, 0.1, 10, DEF[k].z); kp[k].lo = clamp(kp[k].lo, 1, 99, DEF[k].lo); kp[k].hi = clamp(kp[k].hi, 1, 99, DEF[k].hi); }
+  const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "bb") { kp[k].n = Math.round(clamp(kp[k].n, 5, 28, 20)); kp[k].k = clamp(kp[k].k, 0.5, 4, 2); kp[k].mode = kp[k].mode === 1 ? 1 : 0; }
+      if (k === "macd") { kp[k].fast = Math.round(clamp(kp[k].fast, 2, 12, 6)); kp[k].slow = Math.round(clamp(kp[k].slow, kp[k].fast + 1, 20, 13)); kp[k].sig = Math.round(clamp(kp[k].sig, 2, 9, 5)); }
+      if (k === "breakout") kp[k].n = Math.round(clamp(kp[k].n, 3, 28, 15));
+      if (k === "adx") { kp[k].p = Math.round(clamp(kp[k].p, 3, 13, 7)); kp[k].min = clamp(kp[k].min, 5, 60, 25); }
+      if (k === "level") { kp[k].stepPct = clamp(kp[k].stepPct, 0.05, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.005, 1, 0.03); kp[k].mode = kp[k].mode === 1 ? 1 : 0; }
+      if (k === "panic") { kp[k].thr = clamp(kp[k].thr, 1, 50, 5); kp[k].win = Math.round(clamp(kp[k].win, 1, 5, 1)); } if (k === "rsi") { kp[k].p = Math.round(clamp(kp[k].p, 2, 30, 14)); kp[k].p5 = Math.round(clamp(kp[k].p5, 2, 30, 4)); kp[k].c5 = clamp(kp[k].c5, 50, 95, 60); kp[k].x1 = clamp(kp[k].x1, 5, 50, 45); kp[k].spread = clamp(kp[k].spread, 0, 50, 3); kp[k].maxPos = Math.round(clamp(kp[k].maxPos, 1, 50, 3)); } if (k === "cheap") { kp[k].mom = Math.round(clamp(kp[k].mom, 1, 6, 2)); kp[k].mz = clamp(kp[k].mz, 0, 5, 0.5); kp[k].near = clamp(kp[k].near, 0.2, 5, 1.5); } if (k === "trend") kp[k].z = clamp(kp[k].z, 0.1, 10, DEF[k].z); kp[k].lo = clamp(kp[k].lo, 1, 99, DEF[k].lo); kp[k].hi = clamp(kp[k].hi, 1, 99, DEF[k].hi); }
   return {
     days: Math.round(clamp(o.days, 1, 365, 30)), amount: clamp(o.amount, 1, 1e7, 100), kinds, minutes, kp,
     sides: ["yes", "no"].includes(o.sides) ? o.sides : "both",

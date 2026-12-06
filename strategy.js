@@ -53,6 +53,39 @@ export function rsiAt(b, k, period, step) {
   const c = []; for (let i = period; i >= 0; i--) { const v = b[k + i * step]; if (!(v > 0)) return null; c.push(v); }
   return rsi(c, period);
 }
+// ---- Day-trading signals on the per-minute index prices. c = closes, oldest first, the last one is the price now. Each returns "up", "down" or null.
+const avg = (a) => a.reduce((x, y) => x + y, 0) / a.length;
+const emaS = (a, p) => { const k = 2 / (p + 1); let e = a[0]; const out = [e]; for (let i = 1; i < a.length; i++) { e = a[i] * k + e * (1 - k); out.push(e); } return out; };
+const niceStep = (x) => { const e = Math.pow(10, Math.floor(Math.log10(x))), f = x / e; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * e; };
+export function dirOf(kind, c, q) {
+  const n = c.length; if (!c.every((x) => x > 0)) return null; const now = c[n - 1];
+  if (kind === "bb") { // Bollinger bands: outside the band = stretched. mode 0 bets on the snap back, mode 1 bets it keeps going
+    const w = Math.round(q.n); if (n < w) return null; const s = c.slice(-w), m = avg(s), sd = Math.sqrt(avg(s.map((x) => (x - m) ** 2))); if (!(sd > 0)) return null;
+    if (now > m + q.k * sd) return q.mode === 1 ? "up" : "down"; if (now < m - q.k * sd) return q.mode === 1 ? "down" : "up"; return null;
+  }
+  if (kind === "macd") { // MACD line crossing its signal line
+    const f = Math.round(q.fast), sl = Math.round(q.slow), sg = Math.round(q.sig); if (n < sl + sg + 1) return null;
+    const ef = emaS(c, f), es = emaS(c, sl), m = ef.map((x, i) => x - es[i]), sig = emaS(m, sg), h1 = m[n - 1] - sig[n - 1], h0 = m[n - 2] - sig[n - 2];
+    return h0 <= 0 && h1 > 0 ? "up" : h0 >= 0 && h1 < 0 ? "down" : null;
+  }
+  if (kind === "breakout") { // price leaves the range of the last n minutes
+    const w = Math.round(q.n); if (n < w + 1) return null; const prev = c.slice(-w - 1, -1); return now > Math.max(...prev) ? "up" : now < Math.min(...prev) ? "down" : null;
+  }
+  if (kind === "adx") { // trend strength from close-to-close moves (no highs/lows are stored): trade with the trend only when it is strong
+    const p = Math.round(q.p); if (n < 2 * p + 2) return null; const pdm = [], mdm = [], tr = [];
+    for (let i = 1; i < n; i++) { const d = c[i] - c[i - 1]; pdm.push(Math.max(d, 0)); mdm.push(Math.max(-d, 0)); tr.push(Math.abs(d)); }
+    let sp = pdm.slice(0, p).reduce((x, y) => x + y, 0), sm = mdm.slice(0, p).reduce((x, y) => x + y, 0), st = tr.slice(0, p).reduce((x, y) => x + y, 0), pdi = 0, mdi = 0; const dx = [];
+    for (let i = p; i <= pdm.length; i++) { if (i > p) { sp = sp - sp / p + pdm[i - 1]; sm = sm - sm / p + mdm[i - 1]; st = st - st / p + tr[i - 1]; } if (!(st > 0)) return null; pdi = 100 * sp / st; mdi = 100 * sm / st; dx.push(pdi + mdi > 0 ? 100 * Math.abs(pdi - mdi) / (pdi + mdi) : 0); }
+    if (dx.length < p) return null; const adx = avg(dx.slice(-p)); return adx >= q.min ? (pdi > mdi ? "up" : mdi > pdi ? "down" : null) : null;
+  }
+  if (kind === "level") { // round-number price levels (steps picked from the price itself, e.g. $500 for Bitcoin). mode 0: bounce off it, mode 1: break through it
+    if (n < 2) return null; const step = niceStep(now * q.stepPct / 100), lvl = Math.round(now / step) * step; if (Math.abs(now - lvl) / now * 100 > q.near) return null;
+    const above = now >= lvl, falling = c[n - 2] > now, rising = c[n - 2] < now; let d = above && falling ? "up" : !above && rising ? "down" : null; // touching from above = support, from below = resistance
+    if (d && q.mode === 1) d = d === "up" ? "down" : "up"; return d;
+  }
+  return null;
+}
+export const DAY_KINDS = ["bb", "macd", "breakout", "adx", "level"];
 export function ctxOf(spot, target, vol, minutes) {
   if (!(spot > 0 && target > 0 && vol > 0 && minutes > 0)) return null;
   const sd = vol * Math.sqrt(Math.max(20, 60 * minutes - 40) / (MIN_YEAR * 60)), d = Math.log(spot / target) / sd;
