@@ -65,6 +65,7 @@ export function normalize(o = {}) {
     stack: { on: !!(o.stack && o.stack.on), z: clamp((o.stack || {}).z, 0.1, 10, 1.8), pct: clamp((o.stack || {}).pct, 1, 100, 5) },
     tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),
+    sizing: o.sizing === "martingale" || o.sizing === "kelly" ? o.sizing : "", mgMult: clamp(o.mgMult, 1.1, 5, 2), mgMax: Math.round(clamp(o.mgMax, 1, 10, 4)), kFrac: clamp(o.kFrac, 0.05, 1, 0.25),
   };
 }
 export function backtest(samples, opts = {}) {
@@ -76,7 +77,7 @@ export function backtest(samples, opts = {}) {
   cov.spanDays = cov.oldest ? Math.max(0, (Math.min(now, cov.newest) - Math.max(cov.oldest, from * 1000)) / (DAY * 1000)) : 0;
   const per = Object.fromEntries(kinds.map((k) => [k, { kind: k, label: KINDS[k].label, trades: 0, wins: 0, pnl: 0, staked: 0 }]));
   let bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
-  const tiers = []; for (const kd of kinds) { tiers.push({ kd, oo: o, pct: o.pct }); if (kd === "trend" && o.stack.on) tiers.push({ kd, oo: { ...o, kp: { ...o.kp, trend: { ...o.kp.trend, z: o.stack.z } } }, pct: o.stack.pct }); }
+  const sz = {}, tiers = []; for (const kd of kinds) { tiers.push({ kd, oo: o, pct: o.pct }); if (kd === "trend" && o.stack.on) tiers.push({ kd, oo: { ...o, kp: { ...o.kp, trend: { ...o.kp.trend, z: o.stack.z } } }, pct: o.stack.pct }); }
   for (const s of win) {
     const dk = Math.floor(s.close / DAY); if (dk !== dayKey) { dayKey = dk; dayStart = bal; dayPeak = bal; halted = false; }
     if (halted) continue;
@@ -89,10 +90,18 @@ export function backtest(samples, opts = {}) {
         placed = r; break;
       }
       if (!placed) continue;
-      const r = placed, unit = r.cost / 100, stake = Math.min(o.sizeMode === "fixed" ? Math.min(o.fixed, bal) : bal * pct / 100, o.maxBet), n = Math.floor(stake / unit);
+      const r = placed, unit = r.cost / 100, st = (sz[kd] || (sz[kd] = { streak: 0, n: 0, w: 0 }));
+      let stake = o.sizeMode === "fixed" ? Math.min(o.fixed, bal) : bal * pct / 100;
+      if (o.sizing === "martingale") stake = Math.min(stake * Math.pow(o.mgMult, Math.min(st.streak, o.mgMax)), bal); // bigger after each loss in a row, back to normal after a win
+      else if (o.sizing === "kelly") { // Kelly: stake a fraction of the balance sized by the edge. The win chance is learned only from this bet kind's earlier bets (starts at the market's own price), so nothing looks ahead.
+        const pw = (st.w + unit * 30) / (st.n + 30), f = (pw - unit) / (1 - unit); // pw: estimated win chance, unit: cost of a $1 contract
+        if (f <= 0) continue; stake = bal * Math.min(1, f * o.kFrac);
+      }
+      stake = Math.min(stake, o.maxBet); const n = Math.floor(stake / unit);
       if (n < 1) continue; // stake smaller than one contract
       const pnl = n * r.pnl / 100, used = n * unit;
       bal += pnl; trades++; staked += used; if (r.win) wins++;
+      st.n++; if (r.win) { st.w++; st.streak = 0; } else st.streak++;
       const e = per[kd]; e.trades++; e.pnl += pnl; e.staked += used; if (r.win) e.wins++;
       if (bal > peak) peak = bal; maxDd = Math.max(maxDd, peak ? (peak - bal) / peak : 0);
       curve.push([s.close * 1000, bal]);
