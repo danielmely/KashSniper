@@ -90,6 +90,12 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
   async function acctRefresh() { const snap = await snapshot(); snapCache = { t: now(), snap }; acct = { ...snap, t: now(), shard: shardOf(snap.raw) }; return acct; }
   async function warm() { if (!S.armed || (acct && now() - acct.t < 4000)) return; try { await acctRefresh(); } catch {} }
   let edgeCache = null; // {t, v}: per price range from the last 14 days of settled bets; only reads what is already cached, never calls Kalshi
+  function recordOf(botId) { // this bot's recent finished bets from the account: losing streak, plus wins and count (for Martingale and Kelly sizing)
+    const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; }, mine = new Set((S.orders || []).filter((o) => o.bot === botId && o.filled > 0).map((o) => o.ticker)), cut = now() - 14 * 86400000;
+    const rs = (rowsCache || []).filter((r) => mine.has(r.ticker) && num(r.market_exposure_dollars) === 0 && Date.parse(r.last_updated_ts || r.settled_time) >= cut).sort((x, y) => Date.parse(y.last_updated_ts || y.settled_time) - Date.parse(x.last_updated_ts || x.settled_time));
+    let streak = 0, over = false, n = 0, w = 0; for (const r of rs) { const win = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars) > 0; n++; if (win) { w++; over = true; } else if (!over) streak++; }
+    return { streak, n, w };
+  }
   function edgeStats() {
     if (edgeCache && now() - edgeCache.t < 60000) return edgeCache.v;
     const v = BUCKETS.map(() => ({ n: 0, wins: 0, pnl: 0 })), by = {}; for (const o of S.orders || []) if (o.filled > 0 && o.cost && !by[o.ticker]) by[o.ticker] = { cost: o.cost, filled: o.filled }; for (const [k, x] of Object.entries(S.ent || {})) by[k] = { cost: x.c * x.n, filled: x.n };
@@ -115,7 +121,13 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
       const wasCached = !!(acct && now() - acct.t < ACCT_MAX_AGE), snap = wasCached ? acct : await acctRefresh(); A = snap; const loss = await dayLoss(snap);
       if (loss >= S.dailyLossLimit * 100) return disarm(`daily loss limit reached ($${(loss / 100).toFixed(2)} down today)`), { skipped: "daily loss limit" };
       const slip = clamp(S.slip, 1, 5, 2), limit = Math.min(99, Math.round(e.ask) + slip);
-      const room = Math.min(S.perBetCap * 100, snap.balance, S.maxOpen * 100 - snap.open);
+      let cap = S.perBetCap * 100;
+      if (S.sizing === "martingale" || S.sizing === "kelly") {
+        const rc = recordOf(botId);
+        if (S.sizing === "martingale") cap = Math.min(cap * Math.pow(clamp(S.mgMult, 1.1, 5, 2), Math.min(rc.streak, Math.round(clamp(S.mgMax, 1, 10, 4)))), HARD.perBetCap * 100); // bigger after each loss in a row, never above the platform ceiling
+        else { const unit = limit / 100, pw = (rc.w + unit * 30) / (rc.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return { skipped: "Kelly sees no edge" }; cap = Math.min(cap, snap.balance * Math.min(1, f * clamp(S.kFrac, 0.05, 1, 0.25))); } // Kelly never goes above your per-bet cap
+      }
+      const room = Math.min(cap, snap.balance, S.maxOpen * 100 - snap.open);
       const count = Math.floor(room / limit);
       if (count < 1) { ev(`Skipped ${e.ticker}: not enough room (balance $${(snap.balance / 100).toFixed(2)}, open $${(snap.open / 100).toFixed(2)}).`); return { skipped: "no room" }; }
       held = count * limit; snap.balance -= held; snap.open += held; if (snap.shard != null) snap.shard -= held; // reserve this order's cost right away, so entries at the same moment cannot spend the same money
@@ -179,6 +191,8 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
       const list = Array.isArray(c.botIds) ? c.botIds : c.botId ? [c.botId] : [];
       S.botIds = [...new Set(list.map(String).filter(Boolean))].slice(0, MAX_BOTS); S.botId = S.botIds[0] || null;
     }
+    if (c.sizing !== undefined) S.sizing = c.sizing === "martingale" || c.sizing === "kelly" ? c.sizing : "";
+    if (c.mgMult !== undefined) S.mgMult = clamp(c.mgMult, 1.1, 5, 2); if (c.mgMax !== undefined) S.mgMax = Math.round(clamp(c.mgMax, 1, 10, 4)); if (c.kFrac !== undefined) S.kFrac = clamp(c.kFrac, 0.05, 1, 0.25);
     if (c.perBetCap !== undefined) S.perBetCap = clamp(c.perBetCap, 1, HARD.perBetCap, S.perBetCap);
     if (c.dailyLossLimit !== undefined) S.dailyLossLimit = clamp(c.dailyLossLimit, 1, HARD.dailyLossLimit, S.dailyLossLimit);
     if (c.slip !== undefined) S.slip = clamp(c.slip, 1, 5, S.slip ?? 2);
@@ -245,7 +259,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     if (snap.open <= 0) disarm("session ended after the open trade finished");
   }
   async function view() {
-    const o = { armed: S.armed, botId: S.botId, botIds: S.botIds, endAfter: !!S.endAfter, stopNote: S.stopNote || null, perBetCap: S.perBetCap, slip: clamp(S.slip, 1, 5, 2), needEdge: !!S.needEdge, skipCoins: S.skipCoins || [], skipHours: S.skipHours || [], missStats: S.mstat || null, dailyLossLimit: S.dailyLossLimit, maxOpen: S.maxOpen, hard: HARD, keySet: !!getKeySet(), orders: S.orders.slice(0, 20), openTrades: S.orders.filter((x) => x.filled > 0 && x.close && x.close > now() - 20000).slice(0, 6).map((x) => ({ ticker: x.ticker, side: x.side, bot: x.bot, filled: x.filled, cost: x.cost, close: x.close })), events: S.events.slice(0, 60), balance: null, openCost: null, todayPnl: null };
+    const o = { sizing: S.sizing || "", mgMult: S.mgMult || 2, mgMax: S.mgMax || 4, kFrac: S.kFrac || 0.25, armed: S.armed, botId: S.botId, botIds: S.botIds, endAfter: !!S.endAfter, stopNote: S.stopNote || null, perBetCap: S.perBetCap, slip: clamp(S.slip, 1, 5, 2), needEdge: !!S.needEdge, skipCoins: S.skipCoins || [], skipHours: S.skipHours || [], missStats: S.mstat || null, dailyLossLimit: S.dailyLossLimit, maxOpen: S.maxOpen, hard: HARD, keySet: !!getKeySet(), orders: S.orders.slice(0, 20), openTrades: S.orders.filter((x) => x.filled > 0 && x.close && x.close > now() - 20000).slice(0, 6).map((x) => ({ ticker: x.ticker, side: x.side, bot: x.bot, filled: x.filled, cost: x.cost, close: x.close })), events: S.events.slice(0, 60), balance: null, openCost: null, todayPnl: null };
     if (o.keySet) try { const { snap, stale } = await cachedSnapshot(); if (stale) o.stale = true; o.balance = snap.balance / 100; o.openCost = snap.open / 100; if (S.day && S.day.key === dayKey(now())) o.todayPnl = (snap.equity - S.day.equity0) / 100; } catch (e) { o.error = String(e.message || e).slice(0, 140); }
     if (o.keySet && !o.error) { try { const p = await pnl(); if (p && Number.isFinite(p.day)) o.todayPnl = p.day; } catch {} } // Today = what settled today, the same number the menu shows
     if (o.keySet && !o.error && rowsCache) { // the five most recent bets that finished today (US Eastern day), newest first

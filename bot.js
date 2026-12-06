@@ -34,7 +34,7 @@ export function cleanCfg(o = {}, base = PRESETS.trend15.cfg) {
   const kp = {}; for (const k of new Set([...Object.keys(base.kp || {}), ...Object.keys(o.kp || {})])) kp[k] = { ...(base.kp || {})[k], ...(o.kp || {})[k] };
   const n = normalize({ ...base, ...o, kp, minutes: o.minutes ?? base.minutes });
   const st = { on: false, z: 1.8, pct: 5, ...(base.stack || {}), ...(o.stack || {}) }, c = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
-  return { kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop };
+  return { kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac };
 }
 export function newState(start = 100, key = "trend15") {
   return { v: 1, mode: "preset", preset: key, cfg: cleanCfg({}, PRESETS[key].cfg), enabled: false, runDays: null, run: null, startBalance: start, cash: start, realized: 0, lots: [], trades: [], plans: {}, log: [], dailyLossPct: 10, day: { key: "", startEquity: start, pnl: 0, halted: false }, seq: 0 };
@@ -54,6 +54,7 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
   function closeLot(lot, now, reason, result, payout) {
     const cost = (lot.contracts * lot.entry) / 100 + lot.fee, total = lot.proceeds + payout, pnl = total - cost;
     S.cash += payout; S.realized += pnl; S.day.pnl += pnl;
+    { const z = ((S.sz = S.sz || {})[lot.tier || lot.kind] = S.sz[lot.tier || lot.kind] || { streak: 0, n: 0, w: 0 }); z.n++; if (pnl > 0) { z.w++; z.streak = 0; } else z.streak++; } // record behind Martingale and Kelly sizing
     if (S.run) { S.run.n++; if (pnl > 0) S.run.wins++; }
     const tr = { t: now, ticker: lot.ticker, side: lot.side, minute: lot.minute, part: lot.part, contracts: lot.contracts, entry: lot.entry, cost, pnl, ret: cost ? pnl / cost : 0, reason, result, expected: lot.expected };
     S.trades.unshift(tr); try { onTrade(tr); } catch {}
@@ -171,7 +172,11 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
   }
   function presetBuy(now, mkt, kind, m, pk, pct, key) {
     const C = S.cfg, ask = pk.side === "yes" ? mkt.yesAsk : mkt.noAsk, unit = (ask + feeC(ask)) / 100;
-    let stake = C.sizeMode === "fixed" ? C.fixed : (pct / 100) * equity(); stake = Math.min(stake, C.maxBet, S.cash);
+    let stake = C.sizeMode === "fixed" ? C.fixed : (pct / 100) * equity();
+    const z = (S.sz || {})[key] || { streak: 0, n: 0, w: 0 };
+    if (C.sizing === "martingale") stake *= Math.pow(C.mgMult || 2, Math.min(z.streak, C.mgMax || 4)); // bigger after each loss in a row
+    else if (C.sizing === "kelly") { const pw = (z.w + unit * 30) / (z.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return note(now, `${KINDS[kind].label} at ${m} min: Kelly sizing sees no edge yet, so no bet.`); stake = equity() * Math.min(1, f * (C.kFrac || 0.25)); }
+    stake = Math.min(stake, C.maxBet, S.cash);
     const contracts = Math.floor(stake / unit);
     if (contracts < 1) return note(now, `${KINDS[kind].label} at ${m} min: stake $${stake.toFixed(2)} is less than one contract.`);
     const fee = (contracts * feeC(ask)) / 100, cost = (contracts * ask) / 100 + fee;
