@@ -781,22 +781,35 @@ app.post("/api/me/telegram/link", users.requireUser, (req, res) => { const r = t
 app.post("/api/me/telegram/unlink", users.requireUser, (req, res) => { tg.unlink(req.uid); res.json(tg.status(req.uid)); });
 app.post("/api/me/telegram/prefs", users.requireUser, (req, res) => { const r = tg.setPrefs(req.uid, req.body || {}); res.status(r.ok ? 200 : 400).json({ ...r, ...tg.status(req.uid) }); });
 app.post("/api/me/telegram/test", users.requireUser, wrap(async (req, res) => { const ok = await tg.send(req.uid, null, "🐮 Test OK"); res.json({ ok }); }));
-// Admin only: when Railway deploys a new version, drop a note in the admin's inbox (what changed, why, when, who). The "Why:" line comes from the commit message.
+// When Railway deploys a new version, every user gets ONE short sentence in their inbox: when it went live and what it is for. No names, no other data.
+const deployFile = () => path.join(process.env.DATA_DIR || "./data", "deploy.json");
+const lastUpdateText = () => { try { return JSON.parse(fs.readFileSync(deployFile(), "utf8")).text || ""; } catch { return ""; } };
+function oneSentence(msg) {
+  const lines = String(msg || "").split("\n"), subject = (lines[0] || "").trim(), why = (lines.find((l) => /^why:/i.test(l.trim())) || "").replace(/^why:\s*/i, "").trim();
+  let t = [why, subject].find((x) => x && !/danny|\bowner\b|\badmin\b|co-authored|claude|https?:|[a-f0-9]{7,}/i.test(x)) || "";
+  t = t.replace(/\s+/g, " ").replace(/^[a-z]/, (c) => c.toUpperCase()); const m = t.match(/^.*?[.!?](?=\s|$)/); if (m) t = m[0]; t = t.slice(0, 160).replace(/[.!?]+$/, "");
+  return t ? t + "." : "Improvements and fixes.";
+}
 function deployNote() {
   try {
     const E = process.env, id = E.RAILWAY_DEPLOYMENT_ID || E.RAILWAY_GIT_COMMIT_SHA; if (!id) return;
-    const f = path.join(process.env.DATA_DIR || "./data", "deploy.json"); let last = {}; try { last = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
+    const f = deployFile(); let last = {}; try { last = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
     if (last.id === id) return;
-    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ id, sha: E.RAILWAY_GIT_COMMIT_SHA || "", t: Date.now() }));
-    if (!last.id) return; // first run on a fresh data folder: nothing to compare with
-    const owner = users.userList().find((u) => users.isOwner(u.uid)); if (!owner) return;
-    const msg = String(E.RAILWAY_GIT_COMMIT_MESSAGE || ""), lines = msg.split("\n"), subject = (lines[0] || "").trim(), why = (lines.find((l) => /^why:/i.test(l.trim())) || "").replace(/^why:\s*/i, "").trim();
-    const withAi = /co-authored-by:\s*claude/i.test(msg), author = E.RAILWAY_GIT_AUTHOR || "unknown";
-    const when = new Date().toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + " ET";
     const sameCode = last.sha && last.sha === (E.RAILWAY_GIT_COMMIT_SHA || "");
-    const text = sameCode ? `🚀 Redeployed ${when} · same code (settings or variables changed, or a manual redeploy).` : `🚀 Update live ${when}\nWhat: ${subject || "(no description)"}\nWhy: ${why || "not stated"}\nWho: ${author}${withAi ? " (with Claude)" : ""}${E.RAILWAY_GIT_COMMIT_SHA ? " · " + E.RAILWAY_GIT_COMMIT_SHA.slice(0, 7) : ""}`;
-    dm.send(owner.uid, text, { from: "Deploys", quiet: true, long: true });
+    const when = new Date().toLocaleString("en-US", { timeZone: "America/New_York", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + " ET";
+    const text = sameCode ? last.text || "" : `🚀 Updated ${when}: ${oneSentence(E.RAILWAY_GIT_COMMIT_MESSAGE)}`;
+    fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ id, sha: E.RAILWAY_GIT_COMMIT_SHA || "", t: Date.now(), text }));
+    if (!last.id || sameCode || !text) return; // first run on a fresh data folder, or a redeploy of the same code: nothing new to say
+    for (const u of users.userList()) dm.send(u.uid, text, { from: "Updates", quiet: true });
   } catch (e) { console.error("deploy note:", e.message || e); }
+}
+// One-time clean slate: every old inbox message is removed (all users), then the latest update line is the only thing anyone sees.
+function inboxReset() {
+  try {
+    const f = path.join(process.env.DATA_DIR || "./data", "inbox-reset.json"); if (fs.existsSync(f)) return;
+    dm.clearAll(); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, JSON.stringify({ t: Date.now() }));
+    const text = lastUpdateText(); if (text) for (const u of users.userList()) dm.send(u.uid, text, { from: "Updates", quiet: true });
+  } catch (e) { console.error("inbox reset:", e.message || e); }
 }
 // Telegram: a short result message for the day that just ended (US Eastern), sent a minute after midnight to linked users who have it on.
 async function tgDaily() {
@@ -812,7 +825,7 @@ async function tgDaily() {
   }
 }
 const tgDailyTimer = () => { const D = 86400000, n = Date.now(), nxt = Math.ceil((n - 5 * 3600000) / D) * D + 5 * 3600000 + 90000; const tm = setTimeout(() => { tgDaily().catch(() => {}); tgDailyTimer(); }, nxt - n); if (tm.unref) tm.unref(); };
-app.get("/api/me/mail", users.requireUser, (req, res) => { const a = dm.unread(req.uid), b = feed.unread(req.uid); res.json({ inbox: a, app: b, unread: a + b }); });
+app.get("/api/me/mail", users.requireUser, (req, res) => { dm.seedOnce(req.uid, lastUpdateText()); const a = dm.unread(req.uid), b = feed.unread(req.uid); res.json({ inbox: a, app: b, unread: a + b }); });
 let liveCtCache = { t: 0, n: 0 };
 app.get("/api/stats/live", users.requireUser, (_req, res) => { // how many accounts have Kalshi connected for live trading (the real count)
   if (Date.now() - liveCtCache.t > 60000) liveCtCache = { t: Date.now(), n: users.userList().filter((u) => u.hasKey && !u.banned).length };
@@ -821,20 +834,24 @@ app.get("/api/stats/live", users.requireUser, (_req, res) => { // how many accou
 app.get("/api/me/feed", users.requireUser, (req, res) => res.json({ unread: feed.unread(req.uid), msgs: feed.list(req.uid, 100) }));
 app.post("/api/me/feed/read", users.requireUser, (req, res) => res.json({ ok: true, marked: feed.markRead(req.uid) }));
 // Daily Summary: today / last 7 days / last 30 days (US Eastern days, the same as the P/L tiles) for the signed-in user's bots, paper and live.
-async function summaryData(req) {
+async function summaryData(req) { // paper (pretend money) and live (real money) are always kept apart
   const D = 86400000, now = Date.now(), start = Math.floor((now - 5 * 3600000) / D) * D + 5 * 3600000, tz = 300;
-  const run = (from) => reportFor(Object.create(req, { query: { value: { from, to: now + 1000, tz, show: "both" } } }));
-  const [d, w, m] = await Promise.all([run(start), run(start - 6 * D), run(start - 29 * D)]);
-  const by = {}; for (const x of m.daily) { const k = by[x.date] || (by[x.date] = { date: x.date, trades: 0, wins: 0, pnl: 0 }); k.trades += x.trades; k.wins += x.wins; k.pnl += x.pnl; }
-  return { date: new Date(now - 5 * 3600000).toISOString().slice(0, 10), tz, periods: [{ label: "Today", ...d }, { label: "Last 7 days", ...w }, { label: "Last 30 days", ...m }].map((p) => ({ label: p.label, totals: p.totals, bots: p.bots.filter((b) => b.trades) })), today: d.trades, daily: Object.values(by).sort((a, b) => b.date.localeCompare(a.date)) };
+  const run = (from, show) => reportFor(Object.create(req, { query: { value: { from, to: now + 1000, tz, show } } }));
+  const froms = [start, start - 6 * D, start - 29 * D], labels = ["Today", "Last 7 days", "Last 30 days"];
+  const rs = await Promise.all(froms.flatMap((f) => [run(f, "paper"), run(f, "live")]));
+  const tag = (list, m) => list.filter((b) => b.trades).map((b) => ({ ...b, label: (b.label || b.id) + " (" + m + ")" }));
+  const periods = labels.map((label, i) => { const p = rs[i * 2], l = rs[i * 2 + 1]; return { label, paper: p.totals, live: l.totals, bots: [...tag(p.bots, "paper"), ...tag(l.bots, "live")] }; });
+  const by = {}; [[rs[4], "paper"], [rs[5], "live"]].forEach(([m, k]) => { for (const x of m.daily) { const d = by[x.date] || (by[x.date] = { date: x.date, paper: { trades: 0, pnl: 0 }, live: { trades: 0, pnl: 0 } }); d[k].trades += x.trades; d[k].pnl += x.pnl; } });
+  const today = [...rs[0].trades.map((x) => ({ ...x, label: (x.label || x.id) + " (paper)" })), ...rs[1].trades.map((x) => ({ ...x, label: (x.label || x.id) + " (live)" }))].sort((x, y) => x.t - y.t);
+  return { date: new Date(now - 5 * 3600000).toISOString().slice(0, 10), tz, periods, today, daily: Object.values(by).sort((a, b) => b.date.localeCompare(a.date)) };
 }
-app.get("/api/me/summary", users.requireUser, wrap(async (req, res) => { const s = await summaryData(req); res.json({ date: s.date, periods: s.periods.map((p) => ({ label: p.label, totals: p.totals })), trades: s.today.length }); }));
+app.get("/api/me/summary", users.requireUser, wrap(async (req, res) => { const s = await summaryData(req); res.json({ date: s.date, periods: s.periods.map((p) => ({ label: p.label, paper: p.paper, live: p.live })), trades: s.today.length }); }));
 app.get("/api/me/summary.pdf", users.requireUser, wrap(async (req, res) => {
   const s = await summaryData(req), me = users.me(req.uid) || {};
   res.setHeader("Content-Type", "application/pdf"); res.setHeader("Content-Disposition", `attachment; filename="kashcow-summary-${s.date}.pdf"`);
   buildPdf(res, { name: me.nick || me.email || "KashCow", date: s.date, periods: s.periods, today: s.today, daily: s.daily, tz: s.tz });
 }));
-app.get("/api/me/inbox", users.requireUser, (req, res) => res.json({ unread: dm.unread(req.uid), msgs: dm.list(req.uid, 30) }));
+app.get("/api/me/inbox", users.requireUser, (req, res) => (dm.seedOnce(req.uid, lastUpdateText()), res.json({ unread: dm.unread(req.uid), msgs: dm.list(req.uid, 30) })));
 app.post("/api/me/inbox/read", users.requireUser, (req, res) => res.json({ ok: true, marked: dm.markRead(req.uid) }));
 app.post("/api/admin/nick", users.requireOwner, (req, res) => { const b = req.body || {}; if (!users.setNick(String(b.uid || ""), b.nick)) return res.status(404).json({ error: "No such user." }); res.json({ ok: true }); });
 app.get("/api/me/balance", users.requireUser, wrap(async (req, res) => { // live balance + settled P&L for the menu; $0 until a Kalshi key is connected
@@ -1212,7 +1229,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); keeper(); setInterval(keeper, 3600000); };
   setTimeout(startKeeper, 20000);
   setTimeout(alertLoop, 30000);
-  setTimeout(deployNote, 15000);
+  setTimeout(() => { inboxReset(); deployNote(); }, 15000);
   tgDailyTimer();
   tg.poll();
   // Every day just after midnight (US Eastern, same day boundary as the P/L tiles) look for the new day's markets and add them to the year of history for all three coins.

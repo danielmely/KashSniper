@@ -17,12 +17,12 @@ export function buildPdf(res, { name, date, periods, today, daily, tz }) {
   doc.font("Helvetica").fontSize(10).fillColor(mute).text(`${date}  ·  ${name}  ·  days run on US Eastern time`, L);
   hdr("Profit and loss");
   const pc3 = [92, 70, 60, 60, 70, 90, 90];
-  table(["Period", "Trades", "Wins", "Losses", "Win rate", "Wagered", "P/L"], pc3, periods.map((p) => [p.label, p.totals.trades, p.totals.wins, p.totals.losses, pc(p.totals.winRate), "$" + p.totals.wagered.toFixed(2), $(p.totals.pnl)]), (rw) => [ink, ink, ink, ink, ink, ink, rw[6][0] === "-" ? r : g]);
+  table(["Period", "Trades", "Wins", "Losses", "Win rate", "Wagered", "P/L"], pc3, periods.flatMap((p) => [[p.label + " · Paper", p.paper], [p.label + " · Live", p.live]]).map(([l, t]) => [l, t.trades, t.wins, t.losses, pc(t.winRate), "$" + t.wagered.toFixed(2), $(t.pnl)]), (rw) => [ink, ink, ink, ink, ink, ink, rw[6][0] === "-" ? r : g]);
   for (const p of periods) {
     if (!p.bots.length) continue; hdr(p.label + " by bot");
     table(["Bot", "Trades", "Wins", "Losses", "Win rate", "Avg win", "P/L"], [172, 60, 50, 50, 60, 70, 70], p.bots.map((b) => [b.label, b.trades, b.wins, b.losses, pc(b.winRate), b.avgWin == null ? "-" : $(b.avgWin), $(b.pnl)]), (rw) => [ink, ink, ink, ink, ink, ink, rw[6][0] === "-" ? r : g]);
   }
-  if (daily.length) { hdr("Day by day (last 30 days)"); table(["Day", "Trades", "Wins", "P/L"], [172, 120, 120, 120], daily.map((d) => [d.date, d.trades, d.wins, $(d.pnl)]), (rw) => [ink, ink, ink, rw[3][0] === "-" ? r : g]); }
+  if (daily.length) { hdr("Day by day (last 30 days)"); table(["Day", "Paper trades", "Paper P/L", "Live trades", "Live P/L"], [112, 105, 105, 105, 105], daily.map((d) => [d.date, d.paper.trades, $(d.paper.pnl), d.live.trades, $(d.live.pnl)]), (rw) => [ink, ink, rw[2][0] === "-" ? r : g, ink, rw[4][0] === "-" ? r : g]); }
   hdr(`Every trade today (${today.length})`);
   if (!today.length) doc.font("Helvetica").fontSize(10).fillColor(mute).text("No bot trades have finished today.", L);
   else table(["Time", "Bot", "Market", "Side", "Qty", "Cost", "Result", "P/L"], [46, 112, 142, 36, 32, 52, 40, 72], today.map((x) => [new Date(x.t - tz * 60000).toISOString().slice(11, 16), x.label || x.id, x.ticker, (x.side || "").toUpperCase(), x.contracts == null ? "-" : x.contracts, "$" + (x.cost || 0).toFixed(2), x.result || "", $(x.pnl)]), (rw) => [ink, ink, ink, ink, ink, ink, ink, rw[7][0] === "-" ? r : g], [1, 2, 3, 6]);

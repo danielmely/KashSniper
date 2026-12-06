@@ -16,3 +16,5 @@ export const list = (uid, n = 30) => (load()[uid] || []).slice(-n).reverse();
 export const unread = (uid) => (load()[uid] || []).filter((m) => !m.read).length;
 export function markRead(uid) { const l = load()[uid]; if (!l) return 0; let n = 0; for (const m of l) if (!m.read) { m.read = true; n++; } if (n) save(); return n; }
 export function drop(uid) { const d = load(); if (d[uid]) { delete d[uid]; save(); } }
+export function clearAll() { db = {}; save(); }
+export function seedOnce(uid, text) { const d = load(), s = d._seeded || (d._seeded = {}); if (s[uid] || !text) return false; s[uid] = 1; save(); if ((d[uid] || []).length) return false; send(uid, text, { from: "Updates", quiet: true }); return true; }
