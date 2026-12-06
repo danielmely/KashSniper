@@ -4,10 +4,11 @@
 <script>
 const t=()=>{try{return localStorage.getItem('kc_session')||''}catch(e){return ''}},H={Authorization:'Bearer '+t()},$=id=>document.getElementById(id),$$=(v)=>(v<0?'−':'+')+'$'+Math.abs(v).toFixed(0);
 function draw(j){if(j.err){$('s').textContent='Error: '+j.err}else if(j.running){$('s').textContent='Running… '+Math.round(j.p*100)+'%';setTimeout(poll,3000)}
-const r=j.res;if(!r){if(!j.running)$('s').textContent='No sweep yet. Tap run (takes a few minutes).';return}
+const r=j.res;window.R=r;if(!r){if(!j.running)$('s').textContent='No sweep yet. Tap run (takes a few minutes).';return}
 if(!j.running)$('s').textContent=r.tested+' combos tested over '+r.days+' days at $5/bet · '+r.profitable+' profitable · '+r.holds+' profitable in BOTH halves of the year';
-const row=x=>'<div class="c"><div class="row"><b>'+x.coin+' · '+x.label+'</b><span>'+x.min+' min</span><span>'+x.side+'</span><b class="'+(x.pnl>=0?'g':'r')+'">'+$$(x.pnl)+'</b></div><div class="m">'+x.trades+' bets · win '+Math.round(x.win*100)+'% · ROI '+(x.roi*100).toFixed(1)+'% · older half '+$$(x.older)+' · recent half '+$$(x.recent)+(x.holds?' ✅':'')+'</div></div>';
+const row=(x,i,a)=>'<div class="c" style="cursor:pointer" onclick="useIt('+(a===r.worst?'1':'0')+','+i+')"><div class="row"><b>'+x.coin+' · '+x.label+'</b><span>'+x.min+' min</span><span>'+x.side+'</span><b class="'+(x.pnl>=0?'g':'r')+'">'+$$(x.pnl)+'</b></div><div class="m">'+x.trades+' bets · win '+Math.round(x.win*100)+'% · ROI '+(x.roi*100).toFixed(1)+'% · older half '+$$(x.older)+' · recent half '+$$(x.recent)+(x.holds?' ✅':'')+'</div><div class="m" style="color:#3ddc84;margin-top:4px">Tap to open as a custom bot ›</div></div>';
 $('o').innerHTML='<h4>Top combos</h4>'+r.top.map(row).join('')+'<h4>Worst</h4>'+r.worst.map(row).join('')}
+function useIt(w,i){const x=(w?R.worst:R.top)[i];try{localStorage.setItem('kc_sweep_load',JSON.stringify({coin:x.coin,kind:x.kind,min:x.min,side:x.side,label:x.label}))}catch(e){}location.href='/'}
 async function poll(){try{const r=await fetch('/api/admin/sweep',{headers:H});if(!r.ok){$('s').textContent='Owner only.';$('b').style.display='none';return}draw(await r.json())}catch(e){$('s').textContent='Owner only.'}}
 $('b').onclick=async()=>{await fetch('/api/admin/sweep',{method:'POST',headers:H});poll()};poll();
 </script></body></html>

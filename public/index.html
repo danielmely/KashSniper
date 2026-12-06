@@ -777,6 +777,11 @@ async function renameSave(id){const el=$('rn_'+id),n=(el||{}).value;if(el)el.blu
  try{await fetch('/api/saved/rename',{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({id,name:n})})}catch(e){}renId=null;await botFetch()}
 async function savedDelete(id){const m=S.bots[id]&&S.bots[id].meta;if(!m||!confirm('Delete "'+m.name+'" and its paper account?'))return;
  try{await fetch('/api/saved/delete',{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({id})})}catch(e){}if(S.bots)delete S.bots[id];await botFetch()}
+function sweepLoad(){let x=null;try{x=JSON.parse(localStorage.getItem('kc_sweep_load')||'null');localStorage.removeItem('kc_sweep_load')}catch(e){}if(!x||!KINDS_OK.includes(x.kind))return;
+ CFG.tCoin=x.coin||'BTC';CFG.tDays=365;CFG.tAmt=1000;CFG.tKinds=[x.kind];CFG.tMins=[x.min];CFG.tPct=5;
+ CFG.tA={sides:x.side,sizeMode:'fixed',fixed:5,maxBet:250,sl:0,dayStop:0,ddStop:0,hrFrom:null,hrTo:null,kp:{},stack:{on:false},tp:null};saveCfg();closePresets();openCustom();$('tAmt').value=CFG.tAmt;tControls();tAdv();tHist();tGo(0);$('csheet').scrollTo(0,0);cmToast('Loaded: '+x.coin+' '+(x.label||x.kind)+', '+x.min+' min left. Tap Save bot at the bottom to keep it.')}
+const KINDS_OK=['favorite','longshot','trend','gap','flip'];
+try{if(localStorage.getItem('kc_sweep_load'))setTimeout(sweepLoad,3500)}catch(e){}
 function savedToTester(id){const m=S.bots[id]&&S.bots[id].meta;if(!m)return;const t=m.tester;
  CFG.tCoin=t.coin||'BTC';CFG.tDays=t.days||30;CFG.tAmt=t.amount||100;CFG.tKinds=(t.kinds||[]).slice();CFG.tMins=(t.minutes||[4]).slice();CFG.tPct=t.pct||5;
  CFG.tA={sides:t.sides,sizeMode:t.sizeMode,fixed:t.fixed,maxBet:t.maxBet,slip:t.slip,sl:t.sl||0,dayStop:t.dayStop||0,ddStop:t.ddStop||0,hrFrom:t.hrFrom,hrTo:t.hrTo,kp:JSON.parse(JSON.stringify(t.kp||{})),stack:{...(t.stack||{on:false})}};
