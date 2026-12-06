@@ -115,7 +115,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     const n = p0 ? Number(p0.position_fp ?? p0.position) : 0; if (!Number.isFinite(n) || !n) return { skipped: "nothing held" };
     const held = n > 0 ? "yes" : "no", count = Math.abs(Math.floor(n)); if (held !== side) return { skipped: "holding the other side" };
     const mk = await marketNow(ticker), bid = side === "yes" ? mk.yesBid : mk.noBid; if (bid == null) return { skipped: "no bid to sell into" };
-    const slip = clamp(S.slip, 1, 5, 2), floor = Math.max(1, bid - slip), yesPrice = side === "yes" ? floor : 100 - floor;
+    const slip = clamp(S.slip, 0, 5, 2), floor = Math.max(1, bid - slip), yesPrice = side === "yes" ? floor : 100 - floor;
     const body = { ticker, client_order_id: `kc_${tag}_x_${ticker}_${side}_${Date.now()}`.slice(0, 64), side: side === "yes" ? "ask" : "bid", count: String(count), price: (yesPrice / 100).toFixed(2), time_in_force: "immediate_or_cancel", self_trade_prevention_type: "taker_at_cross" };
     const o = (await api.post("/portfolio/events/orders", body)) || {}, filled = Number(o.fill_count) || 0;
     ev(`Copy exit: sold ${filled}/${count} ${side.toUpperCase()} on ${ticker} near ${bid}¢ (the followed trader sold).`); save();
@@ -137,7 +137,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
           if (st && st.n >= 10 && st.pnl < 0) { const k = "edge" + b; if (!S.edgeNote || S.edgeNote.k !== k || now() - S.edgeNote.t > 600000) { S.edgeNote = { k, t: now() }; ev(`Skipped ${BUCKETS[b][2]} entries: they lost $${(-st.pnl).toFixed(2)} over your last ${st.n} trades there.`); } return { skipped: "no edge at " + BUCKETS[b][2] }; } } }
       const wasCached = !!(acct && now() - acct.t < ACCT_MAX_AGE), snap = wasCached ? acct : await acctRefresh(); A = snap; const loss = await dayLoss(snap);
       if (loss >= S.dailyLossLimit * 100) return disarm(`daily loss limit reached ($${(loss / 100).toFixed(2)} down today)`), { skipped: "daily loss limit" };
-      const slip = clamp(S.slip, 1, 5, 2), limit = Math.min(99, Math.round(e.ask) + slip);
+      const slip = clamp(S.slip, 0, 5, 2), limit = Math.min(99, Math.round(e.ask) + slip);
       let cap = S.perBetCap * 100;
       if (e.capUsd > 0) cap = Math.min(e.capUsd * 100, HARD.perBetCap * 100); // copy trading: a fixed dollar amount, never above the platform per-bet ceiling
       else if (e.capPct > 0) cap = Math.min(snap.balance * e.capPct / 100, HARD.perBetCap * 100); // or a percentage of the balance
@@ -147,17 +147,27 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
         else { const unit = limit / 100, pw = (rc.w + unit * 30) / (rc.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return { skipped: "Kelly sees no edge" }; cap = Math.min(cap, snap.balance * Math.min(1, f * clamp(S.kFrac, 0.05, 1, 0.25))); } // Kelly never goes above your per-bet cap
       }
       const room = Math.min(cap, snap.balance, S.maxOpen * 100 - snap.open);
-      const count = Math.floor(room / limit);
-      if (count < 1) { ev(`Skipped ${e.ticker}: not enough room (balance $${(snap.balance / 100).toFixed(2)}, open $${(snap.open / 100).toFixed(2)}).`); return { skipped: "no room" }; }
-      held = count * limit; snap.balance -= held; snap.open += held; if (snap.shard != null) snap.shard -= held; // reserve this order's cost right away, so entries at the same moment cannot spend the same money
-      { const need = count * limit + 100; if (!(snap.shard != null && snap.shard + held >= need)) { const fr = await fundCrypto(need, snap.raw); acct = null; if (fr.slow || fr.error) ev("Could not move cash to Kalshi's crypto balance yet" + (fr.error ? ": " + fr.error : "") + ". Trying the order anyway."); } }
-      { const gr = guard.check(count * limit); if (gr) { if (S.guardNote !== gr) { S.guardNote = gr; ev("Skipped: " + gr + "."); } return { skipped: "platform protection" }; } S.guardNote = null; } // platform-wide safety rails (total exposure cap, Kalshi error pause)
+      const count0 = Math.floor(room / limit), count1 = count0;
+      if (count0 < 1) { ev(`Skipped ${e.ticker}: not enough room (balance $${(snap.balance / 100).toFixed(2)}, open $${(snap.open / 100).toFixed(2)}).`); return { skipped: "no room" }; }
+      held = count0 * limit; snap.balance -= held; snap.open += held; if (snap.shard != null) snap.shard -= held; // reserve this order's cost right away, so entries at the same moment cannot spend the same money
+      { const need = count0 * limit + 100; if (!(snap.shard != null && snap.shard + held >= need)) { const fr = await fundCrypto(need, snap.raw); acct = null; if (fr.slow || fr.error) ev("Could not move cash to Kalshi's crypto balance yet" + (fr.error ? ": " + fr.error : "") + ". Trying the order anyway."); } }
+      { const gr = guard.check(count0 * limit); if (gr) { if (S.guardNote !== gr) { S.guardNote = gr; ev("Skipped: " + gr + "."); } return { skipped: "platform protection" }; } S.guardNote = null; } // platform-wide safety rails (total exposure cap, Kalshi error pause)
+      let count = count0; // depth + fresh price check: one quick look at the market right before ordering
+      if (S.depthCap !== false) {
+        try {
+          const mk0 = ((await Promise.race([api.get("/markets/" + encodeURIComponent(e.ticker)), new Promise((_, rj) => setTimeout(() => rj(new Error("slow")), 900))])) || {}).market || {};
+          const fa = cn(e.side === "yes" ? mk0.yes_ask_dollars : mk0.no_ask_dollars), fs = Number(e.side === "yes" ? (mk0.yes_ask_size_fp ?? mk0.yes_ask_size) : (mk0.no_ask_size_fp ?? mk0.no_ask_size));
+          if (fa == null) { held = 0; snap.balance += count0 * limit; snap.open -= count0 * limit; if (snap.shard != null) snap.shard += count0 * limit; S.slipSkips = (S.slipSkips || 0) + 1; return { skipped: "no offers right now" }; }
+          if (fa > limit) { snap.balance += count0 * limit; snap.open -= count0 * limit; if (snap.shard != null) snap.shard += count0 * limit; held = 0; S.slipSkips = (S.slipSkips || 0) + 1; ev(`Skipped ${e.ticker}: price already ${fa}¢ (saw ${Math.round(e.ask)}¢, allowance ${slip}¢).`); return { skipped: "price moved" }; }
+          if (Number.isFinite(fs) && fs >= 1 && fs < count0) { const back = (count0 - Math.floor(fs)) * limit; count = Math.floor(fs); snap.balance += back; snap.open -= back; if (snap.shard != null) snap.shard += back; held = count * limit; S.depthTrims = (S.depthTrims || 0) + 1; }
+        } catch {}
+      }
       // Kalshi retired POST /portfolio/orders (HTTP 410). V2 quotes everything on the YES leg: buying YES = a "bid" at the YES price; buying NO at n cents = an "ask" (sell YES) at 100-n cents.
       const yesPrice = e.side === "yes" ? limit : 100 - limit;
       const body = { ticker: e.ticker, client_order_id: `kc_${e.ticker}_${e.tier}`.slice(0, 64), side: e.side === "yes" ? "bid" : "ask", count: String(count), price: (yesPrice / 100).toFixed(2), time_in_force: "immediate_or_cancel", self_trade_prevention_type: "taker_at_cross" };
       const opp = S.orders.find((o) => o.ticker === e.ticker && o.bot && o.bot !== botId && o.side !== e.side && o.filled > 0);
       if (opp) { ev(`Skipped ${e.ticker}: ${opp.bot} already bought ${opp.side.toUpperCase()} here, so ${botId} will not buy the other side.`); return { skipped: "other side held" }; }
-      const orderMs0 = (t) => now() - t; const rec = { t: now(), bot: botId, ticker: e.ticker, side: e.side, tier: e.tier, wanted: count, limit, close: Number(e.close) || null };
+      const orderMs0 = (t) => now() - t; const rec = { t: now(), bot: botId, ticker: e.ticker, side: e.side, tier: e.tier, wanted: count, limit, close: Number(e.close) || null, saw: Math.round(e.ask) };
       S.orders.unshift(rec); S.orders.length = Math.min(S.orders.length, 100);
       try {
         const tSend = now(); rec.prepMs = tSend - t0;
@@ -189,6 +199,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
           rec.miss = miss; if (!rec.filled) { try { tell("miss", `⏭️ Missed ${e.side.toUpperCase()}: ` + (miss.now == null ? "no offers" : miss.now > limit ? `price moved +${miss.now - miss.saw}¢` : "offer too small")); } catch {} }
           ev(`Missed ${e.ticker}: saw ${miss.saw}¢, now ${miss.now ?? "none"}¢, limit ${limit}¢ · ${miss.why || miss.err || "unknown"}${miss.size != null ? ", size " + miss.size : ""}${miss.retry ? " · retry " + miss.retry : ""}.`);
         }
+        if (rec.filled > 0 && rec.cost) { const sl = rec.cost / rec.filled - rec.saw, st = (S.slipStat ||= { n: 0, sum: 0, by: {} }), cc = coinOfTicker(e.ticker) || "?", b = (st.by[cc] ||= { n: 0, sum: 0 }); st.n += rec.filled; st.sum += sl * rec.filled; b.n += rec.filled; b.sum += sl * rec.filled; }
         held = Math.max(0, held - (rec.cost || 0));
         ev(`Real order: ${count} ${e.side.toUpperCase()} on ${e.ticker} at up to ${limit}¢ → ${rec.status}${rec.retried ? " (on retry)" : ""}, filled ${rec.filled}. Speed: ${rec.prepMs} ms checks + ${rec.orderMs} ms order.`);
         if (rec.filled > 0 && rec.cost) { const en = (S.ent ||= {}); en[e.ticker] = { c: Math.round(rec.cost / rec.filled), n: rec.filled, t: now() }; const ks = Object.keys(en); if (ks.length > 3000) for (const k of ks.sort((x, y) => en[x].t - en[y].t).slice(0, ks.length - 3000)) delete en[k]; } // permanent per-bet entry price, so Reports can see it long after the recent-orders list has moved on
@@ -214,7 +225,8 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     if (c.mgMult !== undefined) S.mgMult = clamp(c.mgMult, 1.1, 5, 2); if (c.mgMax !== undefined) S.mgMax = Math.round(clamp(c.mgMax, 1, 10, 4)); if (c.kFrac !== undefined) S.kFrac = clamp(c.kFrac, 0.05, 1, 0.25);
     if (c.perBetCap !== undefined) S.perBetCap = clamp(c.perBetCap, 1, HARD.perBetCap, S.perBetCap);
     if (c.dailyLossLimit !== undefined) S.dailyLossLimit = clamp(c.dailyLossLimit, 1, HARD.dailyLossLimit, S.dailyLossLimit);
-    if (c.slip !== undefined) S.slip = clamp(c.slip, 1, 5, S.slip ?? 2);
+    if (c.slip !== undefined) S.slip = clamp(c.slip, 0, 5, S.slip ?? 2);
+    if (c.depthCap !== undefined) S.depthCap = !!c.depthCap;
     if (c.needEdge !== undefined) S.needEdge = !!c.needEdge;
     if (Array.isArray(c.skipCoins)) S.skipCoins = [...new Set(c.skipCoins.map(String).filter((x) => ["BTC", "ETH", "SOL", "XRP", "DOGE"].includes(x)))];
     if (Array.isArray(c.skipHours)) S.skipHours = [...new Set(c.skipHours.map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 23))];
@@ -278,7 +290,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     if (snap.open <= 0) disarm("session ended after the open trade finished");
   }
   async function view() {
-    const o = { copyOn: !!S.copyOn, sizing: S.sizing || "", mgMult: S.mgMult || 2, mgMax: S.mgMax || 4, kFrac: S.kFrac || 0.25, armed: S.armed, botId: S.botId, botIds: S.botIds, endAfter: !!S.endAfter, stopNote: S.stopNote || null, perBetCap: S.perBetCap, slip: clamp(S.slip, 1, 5, 2), needEdge: !!S.needEdge, skipCoins: S.skipCoins || [], skipHours: S.skipHours || [], missStats: S.mstat || null, dailyLossLimit: S.dailyLossLimit, maxOpen: S.maxOpen, hard: HARD, keySet: !!getKeySet(), orders: S.orders.slice(0, 20), openTrades: S.orders.filter((x) => x.filled > 0 && x.close && x.close > now() - 20000).slice(0, 6).map((x) => ({ ticker: x.ticker, side: x.side, bot: x.bot, filled: x.filled, cost: x.cost, close: x.close })), events: S.events.slice(0, 60), balance: null, openCost: null, todayPnl: null };
+    const o = { copyOn: !!S.copyOn, sizing: S.sizing || "", mgMult: S.mgMult || 2, mgMax: S.mgMax || 4, kFrac: S.kFrac || 0.25, armed: S.armed, botId: S.botId, botIds: S.botIds, endAfter: !!S.endAfter, stopNote: S.stopNote || null, perBetCap: S.perBetCap, slip: clamp(S.slip, 0, 5, 2), needEdge: !!S.needEdge, skipCoins: S.skipCoins || [], skipHours: S.skipHours || [], missStats: S.mstat || null, depthCap: S.depthCap !== false, depthTrims: S.depthTrims || 0, slipSkips: S.slipSkips || 0, slipReal: S.slipStat && S.slipStat.n ? { n: S.slipStat.n, avg: +(S.slipStat.sum / S.slipStat.n).toFixed(2), by: Object.fromEntries(Object.entries(S.slipStat.by).map(([k, v]) => [k, { n: v.n, avg: +(v.sum / v.n).toFixed(2) }])) } : null, dailyLossLimit: S.dailyLossLimit, maxOpen: S.maxOpen, hard: HARD, keySet: !!getKeySet(), orders: S.orders.slice(0, 20), openTrades: S.orders.filter((x) => x.filled > 0 && x.close && x.close > now() - 20000).slice(0, 6).map((x) => ({ ticker: x.ticker, side: x.side, bot: x.bot, filled: x.filled, cost: x.cost, close: x.close })), events: S.events.slice(0, 60), balance: null, openCost: null, todayPnl: null };
     if (o.keySet) try { const { snap, stale } = await cachedSnapshot(); if (stale) o.stale = true; o.balance = snap.balance / 100; o.openCost = snap.open / 100; if (S.day && S.day.key === dayKey(now())) o.todayPnl = (snap.equity - S.day.equity0) / 100; } catch (e) { o.error = String(e.message || e).slice(0, 140); }
     if (o.keySet && !o.error) { try { const p = await pnl(); if (p && Number.isFinite(p.day)) o.todayPnl = p.day; } catch {} } // Today = what settled today, the same number the menu shows
     if (o.keySet && !o.error && rowsCache) { // the five most recent bets that finished today (US Eastern day), newest first
