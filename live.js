@@ -7,7 +7,7 @@ import path from "path";
 export const HARD = { perBetCap: 1e9, dailyLossLimit: 1e9, maxOpen: 1e9 }; // no practical ceiling
 const FILE = () => path.join(process.env.DATA_DIR || "./data", "live.json");
 const dayKey = (now) => new Date(now - 5 * 3600 * 1000).toISOString().slice(0, 10); // US Eastern (standard time) calendar day
-const fresh = () => ({ v: 1, armed: false, botId: null, botIds: [], perBetCap: 2, dailyLossLimit: 5, maxOpen: 10, day: null, orders: [], events: [] });
+const fresh = () => ({ v: 1, armed: false, botId: null, botIds: [], perBetCap: 2, dailyLossLimit: 0, maxOpen: 10, day: null, orders: [], events: [] });
 // Profit/loss: Kalshi's own locked-in result per market (it already accounts for contracts sold before settlement), minus fees, dated by the market's last update.
 // Periods run to now, in US Eastern (standard-time) days: Day = today, 7D/30D/Year = rolling windows.
 export function sumPnl(positions, nowMs) {
@@ -136,7 +136,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
         if (S.needEdge) { const b = bucketOf(Math.round(e.ask)), st = b >= 0 && edgeStats()[b]; // the account's own recent results at this entry price
           if (st && st.n >= 10 && st.pnl < 0) { const k = "edge" + b; if (!S.edgeNote || S.edgeNote.k !== k || now() - S.edgeNote.t > 600000) { S.edgeNote = { k, t: now() }; ev(`Skipped ${BUCKETS[b][2]} entries: they lost $${(-st.pnl).toFixed(2)} over your last ${st.n} trades there.`); } return { skipped: "no edge at " + BUCKETS[b][2] }; } } }
       const wasCached = !!(acct && now() - acct.t < ACCT_MAX_AGE), snap = wasCached ? acct : await acctRefresh(); A = snap; const loss = await dayLoss(snap);
-      if (loss >= S.dailyLossLimit * 100) return disarm(`daily loss limit reached ($${(loss / 100).toFixed(2)} down today)`), { skipped: "daily loss limit" };
+      if (S.dailyLossLimit > 0 && loss >= S.dailyLossLimit * 100) return disarm(`daily loss limit reached ($${(loss / 100).toFixed(2)} down today)`), { skipped: "daily loss limit" };
       const slip = clamp(S.slip, 0, 5, 2), limit = Math.min(99, Math.round(e.ask) + slip);
       let cap = S.perBetCap * 100;
       if (e.capUsd > 0) cap = Math.min(e.capUsd * 100, HARD.perBetCap * 100); // copy trading: a fixed dollar amount, never above the platform per-bet ceiling
@@ -224,7 +224,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     S.sizing = ""; // Martingale and Kelly removed: always normal sizing
     if (c.mgMult !== undefined) S.mgMult = clamp(c.mgMult, 1.1, 5, 2); if (c.mgMax !== undefined) S.mgMax = Math.round(clamp(c.mgMax, 1, 10, 4)); if (c.kFrac !== undefined) S.kFrac = clamp(c.kFrac, 0.05, 1, 0.25);
     if (c.perBetCap !== undefined) S.perBetCap = clamp(c.perBetCap, 1, HARD.perBetCap, S.perBetCap);
-    if (c.dailyLossLimit !== undefined) S.dailyLossLimit = clamp(c.dailyLossLimit, 1, HARD.dailyLossLimit, S.dailyLossLimit);
+    if (c.dailyLossLimit !== undefined) S.dailyLossLimit = !(Number(c.dailyLossLimit) >= 1) ? 0 : clamp(c.dailyLossLimit, 1, HARD.dailyLossLimit, S.dailyLossLimit);
     if (c.slip !== undefined) S.slip = clamp(c.slip, 0, 5, S.slip ?? 2);
     if (c.depthCap !== undefined) S.depthCap = !!c.depthCap;
     if (c.needEdge !== undefined) S.needEdge = !!c.needEdge;
@@ -241,8 +241,8 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     const snap = await snapshot(); // proves the key works and starts today's loss tracking from here
     if (snap.balance < 100) throw new Error("Kalshi balance is under $1.");
     if (!S.day || S.day.key !== dayKey(now())) S.day = { key: dayKey(now()), equity0: snap.equity }; // re-arming the same day keeps the day's starting point, so the loss limit cannot be reset by toggling
-    S.stopNote = null; S.armed = true; ev(`Real bot ARMED on ${S.botIds.join(", ")}: up to $${S.perBetCap} a bet, stops at $${S.dailyLossLimit} down today.`);
-    try { tell("start", `▶️ Bot started · $${S.perBetCap}/bet · stops at -$${S.dailyLossLimit}`); } catch {}
+    S.stopNote = null; S.armed = true; ev(`Real bot ARMED on ${S.botIds.join(", ")}: up to $${S.perBetCap} a bet, ${S.dailyLossLimit > 0 ? `stops at $${S.dailyLossLimit} down today` : "no daily stop"}.`);
+    try { tell("start", `▶️ Bot started · $${S.perBetCap}/bet · ${S.dailyLossLimit > 0 ? `stops at -$${S.dailyLossLimit}` : "no daily stop"}`); } catch {}
   }
   async function kill() {
     disarm("kill switch"); S.stopNote = "kill"; save();
