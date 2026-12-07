@@ -109,7 +109,7 @@ export function normalize(o = {}) {
     days: Math.round(clamp(o.days, 1, 365, 30)), amount: clamp(o.amount, 1, 1e7, 100), kinds, minutes, kp,
     sides: ["yes", "no"].includes(o.sides) ? o.sides : "both",
     sizeMode: o.sizeMode === "fixed" ? "fixed" : "pct", pct: clamp(o.pct, 1, 100, 5), fixed: clamp(o.fixed, 1, 1e6, 5),
-    maxBet: clamp(o.maxBet, 1, 1e6, MAX_BET), slip: clamp(o.slip, 0, 5, SLIP),
+    maxBet: clamp(o.maxBet, 1, 1e6, MAX_BET), slip: SLIP,
     stack: { on: !!(o.stack && o.stack.on), z: clamp((o.stack || {}).z, 0.1, 10, 1.8), pct: clamp((o.stack || {}).pct, 1, 100, 5) },
     tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), slUsd: clamp(o.slUsd, 0, 100, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),

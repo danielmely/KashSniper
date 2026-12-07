@@ -9,7 +9,7 @@
 //  * Position size is a quarter of the Kelly bet, using the lower bound of the edge, capped at 10%.
 import { MISSING, B_LEN } from "./history.js";
 
-export const FEE = 0.07, SLIP = 1, Z_SEL = 2.0, Z_SIZE = 1.645, MIN_TRAIN = 40, MIN_CLUSTERS = 15, MIN_TEST = 20, TOP_K = 8, Z_TEST = 1.28, KELLY_FRACTION = 0.25, MAX_FRACTION = 0.10, LEAN_FRACTION = 0.02;
+export const FEE = 0.07, SLIP = 2, Z_SEL = 2.0, Z_SIZE = 1.645, MIN_TRAIN = 40, MIN_CLUSTERS = 15, MIN_TEST = 20, TOP_K = 8, Z_TEST = 1.28, KELLY_FRACTION = 0.25, MAX_FRACTION = 0.10, LEAN_FRACTION = 0.02;
 export const BANDS = [[1, 10], [10, 20], [20, 30], [30, 40], [40, 50], [50, 60], [60, 70], [70, 80], [80, 90], [90, 100]];
 export const RULES = [{ id: "hold" }, { id: "tp", x: 3 }, { id: "tp", x: 6 }, { id: "tp", x: 10 }, { id: "tp", x: 20 }];
 // Entry filters. "any" = no Bitcoin check (the original strategy). "far" = bet the side Bitcoin is already on, only when it is
