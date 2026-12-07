@@ -553,11 +553,21 @@ try { SWEEP.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "
 const COMM_SW = ["WTI", "BRENT", "NATGAS", "GOLD", "SILVER", "COPPER", "PLATINUM", "PALLADIUM"], swMode = (q) => (q === "comm" ? "comm" : "crypto");
 const SWK = { crypto: SWEEP, comm: { running: false, p: 0, res: null, err: null } };
 try { SWK.comm.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep-comm.json"), "utf8")); } catch {}
+function startSweep(mode) {
+  const W = SWK[mode]; if (W.running) return; W.running = true; W.p = 0; W.err = null;
+  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200 && (mode === "comm" ? COMM_SW.includes(c) : !COMM_SW.includes(c))); const r = await runSweep(samplesWith, coins, { days: 365, onProgress: (p) => { W.p = p; } }); W.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", mode === "comm" ? "sweep-comm.json" : "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { W.err = String(e && e.message || e); } W.running = false; }, 10);
+}
+// Profit Calculator: every user can look up the crypto sweep (it is built on first use and refreshed daily) to find the strategy closest to their numbers
+app.get("/api/calc/match", users.requireUser, (req, res) => {
+  const W = SWK.crypto, r = W.res;
+  if (!W.running && (!r || !r.all || !r.all.some((x) => x.awr != null) || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto");
+  const ok = r && r.all && r.all.some((x) => x.awr != null);
+  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds })) : [] });
+});
 app.post("/api/admin/sweep", users.requireOwner, (req, res) => { // one sweep per app side: crypto coins on the crypto side, commodities on the commodities side
   const mode = swMode((req.body || {}).mode || req.query.mode), W = SWK[mode];
   if (W.running) return res.json({ running: true, p: W.p });
-  W.running = true; W.p = 0; W.err = null;
-  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200 && (mode === "comm" ? COMM_SW.includes(c) : !COMM_SW.includes(c))); const r = await runSweep(samplesWith, coins, { days: 365, onProgress: (p) => { W.p = p; } }); W.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", mode === "comm" ? "sweep-comm.json" : "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { W.err = String(e && e.message || e); } W.running = false; }, 10);
+  startSweep(mode);
   res.json({ running: true, p: 0 });
 });
 app.get("/api/admin/sweep", users.requireOwner, (req, res) => { const W = SWK[swMode(req.query.mode)]; res.json({ running: W.running, p: W.p, err: W.err, res: W.res }); });

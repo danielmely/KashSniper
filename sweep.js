@@ -16,7 +16,7 @@ export async function runSweep(samplesOf, coins, { days = 365, now = Date.now(),
       done++; if (done % 50 === 0) onProgress(done / total);
       if (all.trades < MIN_TRADES) continue;
       const staked = all.avgBet * all.trades;
-      rows.push({ coin, kind, label: KINDS[kind].label, side, min: m, trades: all.trades, win: all.winRate, pnl: all.pnl, roi: staked ? all.pnl / staked : 0, older: a.pnl, recent: b.pnl, holds: a.pnl > 0 && b.pnl > 0, span: all.coverage.spanDays });
+      rows.push({ coin, kind, label: KINDS[kind].label, side, min: m, trades: all.trades, win: all.winRate, pnl: all.pnl, roi: staked ? all.pnl / staked : 0, ab: +all.avgBet.toFixed(2), aw: all.avgWin == null ? 0 : +all.avgWin.toFixed(2), awr: all.avgBet && all.avgWin != null ? +(all.avgWin / all.avgBet).toFixed(3) : 0, ddb: all.avgBet ? +((all.maxDrawdown * base.amount) / all.avgBet).toFixed(1) : 0, older: a.pnl, recent: b.pnl, holds: a.pnl > 0 && b.pnl > 0, span: all.coverage.spanDays });
     }
   }
   rows.sort((x, y) => (y.holds - x.holds) || (y.pnl - x.pnl));
