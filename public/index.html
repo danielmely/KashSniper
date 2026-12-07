@@ -1065,7 +1065,7 @@ async function dlPoll(first){clearTimeout(dlTimer);let d;
  dlWas=run;tHist();
  dlTimer=setTimeout(dlPoll,run?1500:8000)}
 function cPlShow(){const el=$('cPl'),res=$('tres'),hd=el&&el.parentElement;if(!el||!res||!hd)return;const l=S.cPl;if(!l||!res.dataset.h&&!res.firstChild){el.hidden=true;return}
- const past=res.getBoundingClientRect().bottom<hd.getBoundingClientRect().bottom+4;el.hidden=!past;if(past){const a=$('cPlP'),b=$('cPlD');a.textContent=l.t;a.className='cpl '+(l.up?'up':'dn');b.textContent=l.dd;b.title='Max Drawdown'}}
+ const tg=res.querySelector('details[open] .tgrid'),past=(tg||res).getBoundingClientRect().bottom<hd.getBoundingClientRect().bottom+4;el.hidden=!past;if(past){const a=$('cPlP'),b=$('cPlD');a.textContent=l.t;a.className='cpl '+(l.up?'up':'dn');b.textContent=l.dd;b.title='Max Drawdown'}}
 document.addEventListener('scroll',e=>{if(e.target&&e.target.closest&&e.target.closest('#csheet'))cPlShow()},true);
 function tDraw(r){const cv=r.coverage,d=r.deep||{},run=d.status==='running';S.tDeepRun=run;
  const short=cv.spanDays<r.days*0.85,dt=d=>new Date(d).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
