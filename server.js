@@ -642,6 +642,17 @@ const liveBots = (uid) => [
 ];
 const followable = (uid, id) => !!botmod.PRESETS[id] || (!!uid && (id === customIid(uid) || saved.some((m) => m.id === id && savedOwned(m, uid))));
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(409).json({ error: String(e.message || e).slice(0, 200) }); } };
+app.get("/api/live/estimate", users.requireUser, (req, res) => { // combined estimate for the chosen bots: what their past trades would have made per day if every bet were the live per-bet amount
+  const ids = String(req.query.ids || "").split(",").filter((id) => id && followable(req.uid, id)).slice(0, 10), amt = Math.min(1e6, Math.max(1, Number(req.query.amt) || 5)), days = 30, from = Date.now() - days * 86400000;
+  const et = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
+  const tr = ids.flatMap((id) => readTrades(id)).filter((x) => x.t >= from && Number.isFinite(x.ret)).sort((a, b) => a.t - b.t);
+  if (!tr.length) return res.json({ ok: true, bots: ids.length, trades: 0 });
+  const byDay = {}; for (const x of tr) (byDay[et(x.t)] || (byDay[et(x.t)] = [])).push(x);
+  const first = tr[0].t, span = Math.max(1, Math.min(days, Math.ceil((Date.now() - first) / 86400000))), out = []; let tot = 0, ddSum = 0, ddWorst = 0;
+  for (const [d, l] of Object.entries(byDay)) { let c = 0, pk = 0, dd = 0; for (const x of l) { c += x.ret * amt; pk = Math.max(pk, c); dd = Math.max(dd, pk - c); } tot += c; ddSum += dd; ddWorst = Math.max(ddWorst, dd); out.push({ d, pnl: c, dd }); }
+  const today = byDay[et(Date.now())] ? out.find((o) => o.d === et(Date.now())) : null;
+  res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt });
+});
 app.get("/api/live", users.requireUser, wrap(async (req, res) => res.json({ ...(await liveFor(req.uid).view()), bots: liveBots(req.uid), keysEnabled: users.keysEnabled(), sub: { ...users.subInfo(req.uid), appToken: users.appToken(req.uid), price: "$4.99", period: "month", stripe: stripe.enabled() } })));
 const newsView = (uid) => { const c = users.getNewsBlock(uid); return { ...c, owner: users.isOwner(uid), paid: users.isSubscribed(uid), today: cal.todayET(), reason: cal.newsReason({ on: true, scope: c.scope }), blockedNow: !!(c.on && cal.newsReason(c)) }; };
 app.get("/api/me/newsblock", users.requireUser, (req, res) => res.json(newsView(req.uid)));
