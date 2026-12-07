@@ -540,6 +540,8 @@ app.get("/api/commodities", users.requireOwner, async (_req, res) => {
 });
 // Sports mode (admin only)
 app.get("/api/sports", users.requireOwner, async (_req, res) => { try { res.json({ ...(await sports.live()), history: sports.summary() }); } catch (e) { res.status(502).json({ error: "Could not load sports markets." }); } });
+app.post("/api/sports/backtest", users.requireOwner, (req, res) => res.json(sports.backtest(req.body || {})));
+app.post("/api/sports/sweep", users.requireOwner, (req, res) => res.json(sports.sweep(req.body || {})));
 app.post("/api/sports/history", users.requireOwner, (_req, res) => { sports.run(365); res.json(sports.summary()); });
 app.get("/api/admin/extras", users.requireOwner, (_req, res) => res.json(Object.fromEntries(Object.keys(hist.COINS).map((c) => [c, { label: hist.COINS[c].label, markets: hist.samplesFor(c).length, ...extras.info(c) }]))));
 app.post("/api/admin/extras/build", users.requireOwner, (req, res) => { const c = String((req.body || {}).coin || "BTC"); if (!hist.coinOk(c)) return res.status(400).json({ error: "Unknown coin." }); extras.build(c, hist.samplesFor(c)); res.json({ ok: true }); });

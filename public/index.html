@@ -223,7 +223,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 <button class="bigc rep" onclick="openReports()"><span class="bi" aria-hidden="true">📈</span><b class="bt">Reports</b><span class="bd">Totals and every trade from the preset bots, for any dates.</span><span class="bs" id="hubR">Totals, daily results and all trades</span><span class="bgo" aria-hidden="true">Open ›</span></button>
 </section>
 <section id="cHome" aria-label="Commodities"><div class="ch"><b>Commodity markets</b><span class="small" id="cAge"></span></div><div id="cList"><div class="small">Loading…</div></div><div class="small" style="margin:6px 2px 0">Live prices on Kalshi (cost of Yes). Bots, history and strategy testing for commodities are coming next.</div></section>
-<section id="sHome" aria-label="Sports"><div class="ch"><b>Sports markets</b><span class="small" id="sAge"></span></div><div id="sHist"></div><div class="chips" id="sChips"></div><div id="sList"><div class="small">Loading…</div></div><div class="small" style="margin:6px 2px 0">Live Kalshi game markets (cost of Yes). Bots and strategy testing for sports are coming next.</div></section>
+<section id="sHome" aria-label="Sports"><div class="ch"><b>Sports markets</b><span class="small" id="sAge"></span></div><div id="sHist"></div><div id="sTest" class="cc"></div><div class="chips" id="sChips"></div><div id="sList"><div class="small">Loading…</div></div><div class="small" style="margin:6px 2px 0">Live Kalshi game markets (cost of Yes). Bots for sports are coming next.</div></section>
 <div id="legacy" hidden><div class="card"><div class="lab"><span class="q">Time left</span><span class="hint">"Live" follows the clock above</span></div>
 <div class="grid4" id="tchips"></div><div class="hint" id="ovnote" style="margin-top:8px"></div></div>
 <div id="out"></div>
@@ -1400,6 +1400,24 @@ const MODES=['crypto','comm','sports'],MMETA={crypto:{tx:'CRYPTO',logo:'/logo.pn
 function modeGet(){try{const m=localStorage.getItem('kc_mode');return MODES.includes(m)?m:'crypto'}catch(e){return'crypto'}}
 let sT=null,SF='ALL';
 function sportsPoll(on){clearInterval(sT);sT=null;if(on){sportsLoad();sT=setInterval(sportsLoad,15000)}}
+
+let STR=null,STSW=null,STS={side:'fav',sport:'ALL',lo:50,hi:94,amount:5,days:365};
+function stDraw(){const c=$('sTest');if(!c)return;const o=STS,pc=v=>v==null?'–':Math.round(v*100)+'%',$$=v=>(v<0?'−$':'+$')+Math.abs(v).toFixed(2);
+ const chip=(on,f,l)=>`<span class="chip ${on?'on':''}" onclick="${f}">${l}</span>`,inp=(k,l)=>`<div><div class="small">${l}</div><input class="mini" type="number" inputmode="decimal" value="${o[k]}" onchange="STS.${k}=+this.value" style="min-height:40px"></div>`;
+ const sp=['ALL','Football','Basketball','Hockey','Baseball','Soccer','MMA','Boxing','Tennis','Cricket'];
+ let x='<div class="lg">Strategy tester · past games</div><div class="small" style="margin:4px 0 6px">Buy before the game, hold to the end. Fees and slippage are counted.</div>'
+ +'<div class="chips">'+chip(o.side==='fav',"STS.side='fav';stDraw()",'Favorite')+chip(o.side==='dog',"STS.side='dog';stDraw()",'Underdog')+'</div>'
+ +'<div class="chips" style="margin-top:6px">'+sp.map(v=>chip(o.sport===v,`STS.sport='${v}';STS.league='ALL';stDraw()`,v==='ALL'?'All sports':v)).join('')+'</div>'
+ +'<div style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-top:8px">'+inp('lo','Price from ¢')+inp('hi','to ¢')+inp('amount','$ a bet')+inp('days','Days back')+'</div>'
+ +'<div style="display:flex;gap:8px;margin-top:8px"><button class="pbtn" style="flex:1" onclick="stRun(this)">Test it</button><button class="btn2" style="flex:1;min-height:42px" onclick="stSweep(this)">Find best combos</button></div>';
+ if(STR){const r=STR;x+=r.bets?`<div style="margin-top:10px"><b style="color:${r.pnl>=0?'var(--g)':'var(--r)'};font-size:20px">${$$(r.pnl)}</b> <span class="small">on ${r.bets.toLocaleString()} bets · won ${pc(r.win)} · paid ${pc(r.price)} on average · ROI ${r.roi==null?'–':(r.roi*100).toFixed(1)+'%'}</span><div class="small">Older half ${$$(r.older)} · recent half ${$$(r.recent)}${r.holds?' ✅ profitable in both':''}</div>`+(r.byLeague.length?'<table style="margin-top:6px"><tr><th>League</th><th>Bets</th><th>Won</th><th>P/L</th></tr>'+r.byLeague.slice(0,12).map(l=>`<tr><td>${esc(l.league)}</td><td>${l.bets}</td><td>${pc(l.win)}</td><td style="color:${l.pnl>=0?'var(--g)':'var(--r)'}">${$$(l.pnl)}</td></tr>`).join('')+'</table>':'')+'</div>':'<div class="small" style="margin-top:10px">No games matched. Widen the price range or pick All sports.</div>'}
+ if(STSW){x+=`<div class="small" style="margin-top:10px">${STSW.tested} combos tested at $5/bet · ${STSW.profitable} profitable · ${STSW.holds} profitable in both halves</div><table><tr><th>Combo</th><th>Bets</th><th>Won</th><th>P/L</th></tr>`+STSW.top.map(r=>`<tr onclick="stUse('${esc(r.league)}','${r.side}',${r.lo},${r.hi})" style="cursor:pointer"><td>${esc(r.league==='ALL'?'All':r.league)} · ${r.side==='fav'?'Fav':'Dog'} ${r.lo}–${r.hi}¢${r.holds?' ✅':''}</td><td>${r.bets}</td><td>${pc(r.win)}</td><td style="color:${r.pnl>=0?'var(--g)':'var(--r)'}">${$$(r.pnl)}</td></tr>`).join('')+'</table><div class="small">Tap a row to test it.</div>'}
+ c.innerHTML=x}
+async function stCall(path,btn){const t=btn.textContent;btn.textContent='Working…';try{const r=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...authHdr()},body:JSON.stringify(STS)});return r.ok?await r.json():null}catch(e){return null}finally{btn.textContent=t}}
+async function stRun(b){const j=await stCall('/api/sports/backtest',b);if(j){STR=j;stDraw()}}
+async function stSweep(b){const j=await stCall('/api/sports/sweep',b);if(j){STSW=j;stDraw()}}
+function stUse(lg,side,lo,hi){STS.side=side;STS.lo=lo;STS.hi=hi;const m={Football:0};STS.sport='ALL';STS.league=lg==='ALL'?'ALL':lg;stRun({textContent:''});stDraw()}
+setTimeout(stDraw,0);
 async function sportsLoad(){if(MODE!=='sports'||document.hidden)return;try{const r=await fetch('/api/sports',{headers:authHdr()});if(!r.ok)return;const j=await r.json();const now=Date.now();
  const games=j.games||[];const sports=['ALL',...new Set(games.map(g=>g.sport))];if(!sports.includes(SF))SF='ALL';
  setIf('sChips',sports.map(x=>`<span class="chip ${SF===x?'on':''}" onclick="SF='${x}';sportsLoad()">${x==='ALL'?'All':esc(x)}</span>`).join(''));

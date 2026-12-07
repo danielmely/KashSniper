@@ -1,6 +1,7 @@
 // Sports mode (admin only): live Kalshi sports game markets plus a year of settled results, for finding pricing edges.
 import fs from "fs";
 import path from "path";
+import { feeC, SLIP } from "./strategy.js";
 const BASE = "https://external-api.kalshi.com/trade-api/v2";
 const HEADERS = { "User-Agent": "KashSniper/1.0", Accept: "application/json" };
 const FILE = path.join(process.env.DATA_DIR || "./data", "sports.json");
@@ -90,4 +91,29 @@ export function summary() {
   const by = {}; for (const x of rows) { const k = L[x.s] ? L[x.s].name : x.s; (by[k] || (by[k] = { league: k, sport: L[x.s] ? L[x.s].sport : "", n: 0, fav: 0, favWin: 0 })).n++; if (x.p >= 55) { by[k].fav++; by[k].favWin += x.r; } }
   const oldest = rows.length ? rows[0].c * 1000 : null;
   return { state, count: rows.length, oldest, bands, leagues: Object.values(by).sort((a, b) => b.n - a.n) };
+}
+
+// ---- Backtesting: buy the favorite or the underdog before the game, in a price range, hold to the end. Same fee and slippage as every other test. ----
+const bet = (x, side) => { const yesFav = x.p >= 50, yes = side === "fav" ? yesFav : !yesFav, sp = yes ? x.p : 100 - x.p, won = yes ? x.r === 1 : x.r === 0; return { sp, won }; };
+function evalRows(list, side, lo, hi, amount) {
+  let n = 0, w = 0, pnl = 0, cost = 0, px = 0; const half = list.length ? list[Math.floor(list.length / 2)].c : 0; let older = 0, recent = 0;
+  for (const x of list) {
+    const { sp, won } = bet(x, side); if (sp < lo || sp > hi) continue; const c = sp + SLIP; if (c >= 99) continue;
+    const k = c + feeC(c), q = Math.max(1, Math.floor((amount * 100) / k)), d = (q * ((won ? 100 : 0) - k)) / 100;
+    n++; if (won) w++; pnl += d; cost += (q * k) / 100; px += sp; if (x.c < half) older += d; else recent += d;
+  }
+  return { bets: n, win: n ? w / n : null, price: n ? px / n / 100 : null, pnl, roi: cost ? pnl / cost : null, older, recent, holds: older > 0 && recent > 0 };
+}
+const pick = (o) => { const days = Math.min(365, Math.max(7, Number(o.days) || 365)), from = Date.now() / 1000 - days * 86400, set = o.league && o.league !== "ALL" ? (x) => (L[x.s] ? L[x.s].name : x.s) === o.league : o.sport && o.sport !== "ALL" ? (x) => L[x.s] && L[x.s].sport === o.sport : () => true; return rows.filter((x) => x.c >= from && set(x)); };
+export function backtest(o = {}) {
+  const side = o.side === "dog" ? "dog" : "fav", lo = Math.max(1, Number(o.lo) || 1), hi = Math.min(98, Number(o.hi) || 98), amount = Math.min(1e6, Math.max(1, Number(o.amount) || 5));
+  const list = pick(o), r = evalRows(list, side, lo, hi, amount), by = {};
+  for (const lg of [...new Set(list.map((x) => (L[x.s] ? L[x.s].name : x.s)))]) { const e = evalRows(list.filter((x) => (L[x.s] ? L[x.s].name : x.s) === lg), side, lo, hi, amount); if (e.bets >= 10) by[lg] = e; }
+  return { ...r, games: list.length, side, lo, hi, amount, byLeague: Object.entries(by).map(([league, e]) => ({ league, ...e })).sort((a, b) => b.pnl - a.pnl) };
+}
+export function sweep(o = {}) {
+  const amount = 5, days = Math.min(365, Math.max(7, Number(o.days) || 365)), list = pick({ days }), out = [];
+  const bands = [[1, 29], [30, 49], [50, 64], [65, 79], [80, 94], [50, 94], [1, 49]], names = [...new Set(list.map((x) => (L[x.s] ? L[x.s].name : x.s)))];
+  for (const lg of ["ALL", ...names]) { const sub = lg === "ALL" ? list : list.filter((x) => (L[x.s] ? L[x.s].name : x.s) === lg); for (const side of ["fav", "dog"]) for (const [lo, hi] of bands) { const e = evalRows(sub, side, lo, hi, amount); if (e.bets >= 30) out.push({ league: lg, side, lo, hi, ...e }); } }
+  out.sort((a, b) => (b.holds - a.holds) || (b.pnl - a.pnl)); return { tested: out.length, profitable: out.filter((x) => x.pnl > 0).length, holds: out.filter((x) => x.holds).length, top: out.slice(0, 40) };
 }
