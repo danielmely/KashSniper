@@ -83,7 +83,50 @@ export function dirOf(kind, c, q) {
     const above = now >= lvl, falling = c[n - 2] > now, rising = c[n - 2] < now; let d = above && falling ? "up" : !above && rising ? "down" : null; // touching from above = support, from below = resistance
     if (d && q.mode === 1) d = d === "up" ? "down" : "up"; return d;
   }
+  // ---- Price action. Candles are built from the per-minute closes: each candle opens at the previous candle's close, and its high and low are the highest and lowest minute close inside it.
+  if (PA_KINDS.includes(kind)) {
+    const step = Math.max(1, Math.round(q.step || 1)), cs = candlesOf(c, step), m = cs.length, L = cs[m - 1];
+    if (kind === "engulf") { // a candle that swallows the one before it, in the opposite color: reversal
+      if (m < 2) return null; const a = cs[m - 2], bA = Math.abs(a.c - a.o), bB = Math.abs(L.c - L.o); if (!(bA > 0) || bB < bA * q.ratio) return null;
+      if (a.c < a.o && L.c > L.o && L.c >= a.o) return "up"; if (a.c > a.o && L.c < L.o && L.c <= a.o) return "down"; return null;
+    }
+    if (kind === "pin") { // hammer / pin bar: a long wick means the price was pushed out and rejected
+      const rg = L.h - L.l; if (!(rg > 0)) return null; const body = Math.max(Math.abs(L.c - L.o), rg * 0.05), lo = Math.min(L.o, L.c) - L.l, up = L.h - Math.max(L.o, L.c);
+      if (lo >= q.wick * body && up <= body) return "up"; if (up >= q.wick * body && lo <= body) return "down"; return null;
+    }
+    if (kind === "doji") { // a candle with almost no body (indecision) after a move: bet on a reversal (mode 0) or the move continuing (mode 1)
+      if (m < 3) return null; const rg = L.h - L.l; if (!(rg > 0) || Math.abs(L.c - L.o) > rg * q.body / 100) return null;
+      const mv = cs[m - 2].c - cs[m - 3].o; if (!mv) return null; const d = mv > 0 ? "up" : "down"; return q.mode === 1 ? d : d === "up" ? "down" : "up";
+    }
+    if (kind === "struct") { // market structure: every candle makes a higher high and a higher low (up) or a lower high and a lower low (down)
+      const k = Math.round(q.n); if (m < k) return null; const r = cs.slice(-k); let up = true, dn = true;
+      for (let i = 1; i < r.length; i++) { if (!(r[i].h > r[i - 1].h && r[i].l > r[i - 1].l)) up = false; if (!(r[i].h < r[i - 1].h && r[i].l < r[i - 1].l)) dn = false; } return up ? "up" : dn ? "down" : null;
+    }
+    if (kind === "streak") { // several candles of the same color in a row (optionally bigger than the recent ones): follow it (mode 0) or fade it (mode 1)
+      const k = Math.round(q.n); if (m < k) return null; const r = cs.slice(-k); const green = r.every((x) => x.c > x.o), red = r.every((x) => x.c < x.o); if (!green && !red) return null;
+      if (q.big > 0) { const prior = cs.slice(Math.max(0, m - k - 4), m - k); if (prior.length < 2) return null; const ab = avg(prior.map((x) => x.h - x.l)); if (!(ab > 0) || avg(r.map((x) => Math.abs(x.c - x.o))) < q.big * ab) return null; }
+      const d = green ? "up" : "down"; return q.mode === 1 ? (d === "up" ? "down" : "up") : d;
+    }
+  }
+  if (kind === "macross") { // moving averages: the fast one crossing the slow one (mode 0), or the price crossing the slow one (mode 1)
+    const f = Math.round(q.fast), sl = Math.round(q.slow); if (n < sl + 2) return null; const es = emaS(c, sl);
+    if (q.mode === 1) return c[n - 2] <= es[n - 2] && now > es[n - 1] ? "up" : c[n - 2] >= es[n - 2] && now < es[n - 1] ? "down" : null;
+    const ef = emaS(c, f), d1 = ef[n - 1] - es[n - 1], d0 = ef[n - 2] - es[n - 2]; return d0 <= 0 && d1 > 0 ? "up" : d0 >= 0 && d1 < 0 ? "down" : null;
+  }
+  if (kind === "retest") { // the price broke out of its range, came back to the broken level and is bouncing off it (old resistance becomes support, and the mirror)
+    const w = Math.round(q.n); if (n < w + 6) return null; const base = c.slice(n - w - 6, n - 6), rec = c.slice(-6, -1), hi = Math.max(...base), lo = Math.min(...base), near = (q.near / 100) * now;
+    if (rec.some((x) => x > hi) && Math.abs(now - hi) <= near && now > c[n - 2]) return "up"; if (rec.some((x) => x < lo) && Math.abs(now - lo) <= near && now < c[n - 2]) return "down"; return null;
+  }
   return null;
+}
+// Candles from closes (oldest first): candle i covers `step` minutes, opening at the close before it.
+const candlesOf = (c, step) => { const out = []; for (let j = c.length - 1; j - step >= 0; j -= step) { const seg = c.slice(j - step, j + 1); out.unshift({ o: c[j - step], h: Math.max(...seg), l: Math.min(...seg), c: c[j] }); } return out; };
+export const PA_KINDS = ["engulf", "pin", "doji", "struct", "streak"];
+// How many one-minute closes a day-trading signal needs (the newest one is the price now)
+export function dayLen(kind, q) {
+  const st = Math.max(1, Math.round(q.step || 1));
+  const n = kind === "bb" ? q.n : kind === "macd" ? q.slow + q.sig + 1 : kind === "breakout" ? q.n + 1 : kind === "adx" ? 2 * q.p + 2 : kind === "engulf" ? 2 * st + 1 : kind === "pin" ? st + 1 : kind === "doji" ? 3 * st + 1 : kind === "struct" ? q.n * st + 1 : kind === "streak" ? (q.n + (q.big > 0 ? 4 : 0)) * st + 1 : kind === "macross" ? q.slow + 2 : kind === "retest" ? q.n + 6 : 2;
+  return Math.round(n);
 }
 // ---- Volume and level signals. c = closes, v = volumes (same minutes, oldest first, the last is the latest finished minute), lv = the level slots from extras.js.
 export function volDir(kind, c, v, q) {
@@ -109,7 +152,7 @@ export function lvlDir(kind, c, lv, q) { // hourly and daily levels: bounce off 
   return now >= best && prev > now ? "up" : now < best && prev < now ? "down" : null; // touching a level from above = support, from below = resistance
 }
 export const EXTRA_KINDS = ["volspike", "vwap", "flow", "hourlvl", "daylvl"];
-export const DAY_KINDS = ["bb", "macd", "breakout", "adx", "level"];
+export const DAY_KINDS = ["bb", "macd", "breakout", "adx", "level", "engulf", "pin", "doji", "struct", "streak", "macross", "retest"];
 export function ctxOf(spot, target, vol, minutes) {
   if (!(spot > 0 && target > 0 && vol > 0 && minutes > 0)) return null;
   const sd = vol * Math.sqrt(Math.max(20, 60 * minutes - 40) / (MIN_YEAR * 60)), d = Math.log(spot / target) / sd;

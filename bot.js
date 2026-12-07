@@ -4,7 +4,7 @@
 import { liveArrays } from "./extras.js";
 import fs from "fs";
 import path from "path";
-import { feeC, SLIP, ctxOf, passes, filterText, momZ, rsi, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
+import { dayLen, feeC, SLIP, ctxOf, passes, filterText, momZ, rsi, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 import { normalize, inHours, DEF, KINDS } from "./backtest.js";
 
 const FILE = (id = "custom") => path.join(process.env.DATA_DIR || "./data", id === "custom" ? "bot.json" : "bot-" + id + ".json");
@@ -178,7 +178,7 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
       const d = kind.endsWith("lvl") ? lvlDir(kind, c, ex.lv, q) : volDir(kind, c, v, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(spOf(side)) ? { side } : null;
     }
     if (DAY_KINDS.includes(kind)) { // day-trading signals on the minute-by-minute index price (the same rules as the tester)
-      const len = Math.round(kind === "bb" ? q.n : kind === "macd" ? q.slow + q.sig + 1 : kind === "breakout" ? q.n + 1 : kind === "adx" ? 2 * q.p + 2 : 2), c = [];
+      const len = dayLen(kind, q), c = [];
       for (let i = len - 1; i >= 1; i--) { const v = closeAt(mkt.close - (m + i) * 60000); if (!v) return null; c.push(v); } c.push(mkt.spot);
       const d = dirOf(kind, c, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(spOf(side)) ? { side } : null;
     }

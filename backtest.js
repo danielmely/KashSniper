@@ -2,7 +2,7 @@
 // so a person can see how a kind of bet would have done. Nothing is tuned on the data (no look-ahead): every rule is fixed in advance.
 // Prices include a 1-cent slippage and Kalshi's taker fee, exactly like the strategy engine.
 import { MISSING, B_LEN } from "./history.js";
-import { feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
+import { dayLen, PA_KINDS, feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 
 const DAY = 86400, MAX_BET = 250; // a single bet is capped at $250: these markets are thin, so a bigger order would move the price
 export const KINDS = {
@@ -15,6 +15,13 @@ export const KINDS = {
   macd: { label: "MACD cross", desc: "Buys YES when MACD crosses up through its signal line, NO when it crosses down." },
   breakout: { label: "Range breakout", desc: "Buys YES when the price breaks above the last 10-20 minutes' high, NO when it breaks below the low." },
   adx: { label: "Strong trend (ADX)", desc: "Trades with the trend (YES up, NO down) only when the trend is strong." },
+  engulf: { label: "Engulfing candle", desc: "A candle that fully swallows the one before it, in the opposite color: buys YES after a bullish one, NO after a bearish one." },
+  pin: { label: "Hammer / pin bar", desc: "A candle with a long wick shows the price was pushed out and rejected: buys YES after a long lower wick, NO after a long upper wick." },
+  doji: { label: "Doji (indecision)", desc: "A candle with almost no body after a move: bets on a reversal, or on the move continuing." },
+  struct: { label: "Higher highs / lower lows", desc: "Buys YES when every recent candle makes a higher high and a higher low, NO for lower highs and lower lows." },
+  streak: { label: "Candle streak", desc: "Several candles of the same color in a row, optionally bigger than normal: follow the streak or bet it reverses." },
+  macross: { label: "Moving-average cross", desc: "The fast average crossing the slow one (or the price crossing the slow average): buys YES on a cross up, NO on a cross down." },
+  retest: { label: "Breakout retest", desc: "The price broke out of its range, came back to the broken level and bounces off it: old resistance becomes support, and the mirror." },
   level: { label: "Round-number levels", desc: "Bets the price bounces off (or breaks through) round levels like $100,000." },
   volspike: { label: "Volume spike", desc: "A burst of trading volume while the price moves: follow the move, or fade it. Needs volume data (owner builds it)." },
   vwap: { label: "VWAP", desc: "Volume-weighted average price: trade with the price when it is away from VWAP, or bet it snaps back. Needs volume data." },
@@ -26,7 +33,7 @@ export const KINDS = {
   rsi: { label: "RSI pullback", desc: "Buy YES when the 1-minute RSI crosses above 50 and the 5-minute RSI is 60 or more (NO is the mirror). Sells if the 1-minute RSI turns back against you." },
   flip: { label: "Quick flip", desc: "Buy a near 50/50 side and sell as soon as it gains 6¢." },
 };
-export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, volspike: { lo: 20, hi: 80, n: 20, mult: 3, mode: 0 }, vwap: { lo: 20, hi: 80, n: 20, dev: 0.03, mode: 0 }, flow: { lo: 20, hi: 80, n: 10, min: 0.3 }, hourlvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, daylvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
+export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, volspike: { lo: 20, hi: 80, n: 20, mult: 3, mode: 0 }, vwap: { lo: 20, hi: 80, n: 20, dev: 0.03, mode: 0 }, flow: { lo: 20, hi: 80, n: 10, min: 0.3 }, hourlvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, daylvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, engulf: { lo: 20, hi: 80, step: 5, ratio: 1 }, pin: { lo: 20, hi: 80, step: 5, wick: 2 }, doji: { lo: 20, hi: 80, step: 5, body: 15, mode: 0 }, struct: { lo: 20, hi: 80, step: 3, n: 3 }, streak: { lo: 20, hi: 80, step: 3, n: 3, big: 0, mode: 0 }, macross: { lo: 20, hi: 80, fast: 5, slow: 15, mode: 0 }, retest: { lo: 20, hi: 80, n: 15, near: 0.03 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
 const sideP = (y, side) => (side === "yes" ? y : 100 - y);
 function pick(kind, s, k, o) {
   const y = s.p[k]; if (y === MISSING) return null;
@@ -47,7 +54,7 @@ function pick(kind, s, k, o) {
     const d = kind.endsWith("lvl") ? lvlDir(kind, c, s.lv, q) : volDir(kind, c, v, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(sideP(y, side)) ? { side } : null;
   }
   if (DAY_KINDS.includes(kind)) { // day-trading signals on the per-minute index prices
-    const need = kind === "bb" ? q.n : kind === "macd" ? q.slow + q.sig + 1 : kind === "breakout" ? q.n + 1 : kind === "adx" ? 2 * q.p + 2 : 2, len = Math.round(need);
+    const len = dayLen(kind, q);
     if (k + len > B_LEN) return null; const c = []; for (let i = len - 1; i >= 0; i--) c.push(s.b[k + i]);
     const d = dirOf(kind, c, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(sideP(y, side)) ? { side } : null;
   }
@@ -100,6 +107,12 @@ export function normalize(o = {}) {
   const kinds = (o.kinds || []).filter((k) => KINDS[k]);
   const mins = [].concat(o.minutes ?? 4).map((x) => Math.round(clamp(x, 1, 14, 4))); const minutes = [...new Set(mins)].sort((a, b) => b - a).slice(0, 10);
   const kp = {}; for (const k of Object.keys(DEF)) { kp[k] = { ...DEF[k], ...Object.fromEntries(Object.entries((o.kp || {})[k] || {}).filter(([, v]) => Number.isFinite(Number(v))).map(([a, v]) => [a, Number(v)])) }; if (kp[k].lo > kp[k].hi) [kp[k].lo, kp[k].hi] = [kp[k].hi, kp[k].lo]; if (k === "bb") { kp[k].n = Math.round(clamp(kp[k].n, 5, 28, 20)); kp[k].k = clamp(kp[k].k, 0.5, 4, 2); kp[k].mode = kp[k].mode === 1 ? 1 : 0; }
+      if (PA_KINDS.includes(k) || k === "macross" || k === "retest") {
+        const q = kp[k]; if ("step" in q) q.step = Math.round(clamp(q.step, 1, 5, 3)); if ("n" in q) q.n = Math.round(clamp(q.n, k === "retest" ? 8 : 2, k === "retest" ? 22 : 8, k === "retest" ? 15 : 3));
+        if (k === "engulf") q.ratio = clamp(q.ratio, 0.5, 3, 1); if (k === "pin") q.wick = clamp(q.wick, 1, 6, 2); if (k === "doji") { q.body = clamp(q.body, 2, 40, 15); q.mode = q.mode === 1 ? 1 : 0; }
+        if (k === "streak") { q.big = clamp(q.big, 0, 5, 0); q.mode = q.mode === 1 ? 1 : 0; } if (k === "macross") { q.fast = Math.round(clamp(q.fast, 2, 12, 5)); q.slow = Math.round(clamp(q.slow, q.fast + 1, 24, 15)); q.mode = q.mode === 1 ? 1 : 0; } if (k === "retest") q.near = clamp(q.near, 0.005, 1, 0.03);
+        for (let g = 0; g < 40 && dayLen(k, q) > 29; g++) { if (q.step > 1) q.step--; else if (q.n > 2) q.n--; else if (q.slow > q.fast + 1) q.slow--; else break; }
+      }
       if (k === "macd") { kp[k].fast = Math.round(clamp(kp[k].fast, 2, 12, 6)); kp[k].slow = Math.round(clamp(kp[k].slow, kp[k].fast + 1, 20, 13)); kp[k].sig = Math.round(clamp(kp[k].sig, 2, 9, 5)); }
       if (k === "breakout") kp[k].n = Math.round(clamp(kp[k].n, 3, 28, 15));
       if (k === "adx") { kp[k].p = Math.round(clamp(kp[k].p, 3, 13, 7)); kp[k].min = clamp(kp[k].min, 5, 60, 25); }
