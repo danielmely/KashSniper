@@ -89,7 +89,7 @@ async function seedTrace() {
   } catch {}
 }
 // Fast refresh (3s) of just the open 15-minute Bitcoin markets, so the live panel prices stay fresh.
-const COMM_ONLY = new Set(["WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM"]); // commodity-only markets (admin Commodities mode)
+const COMM_ONLY = new Set(["WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM"]), COMM_SIDE = new Set(["WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM", "GOLD", "SILVER"]); // commodity-only markets (admin Commodities mode)
 const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "NEAR", "GOLD", "SILVER", "WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM"]; // coins besides Bitcoin
 const pastC = Object.fromEntries(ALT.map((a) => [a, []]));
 async function pastLoop() {
@@ -1025,9 +1025,12 @@ async function reportFor(req) {
   const day = (t) => new Date(t - tz * 60000).toISOString().slice(0, 10);
   const out = { from, to, generated: Date.now(), bots: [], totals: null, daily: [], trades: [] }, dmap = {};
   const show = ["paper", "live", "both"].includes(req.query.show) ? req.query.show : "paper", uid = req.uidOverride || users.optUid(req);
-  const sets = [];
-  if (show !== "live") if (uid) for (const id of Object.keys(botmod.PRESETS)) sets.push({ id, label: botmod.PRESETS[id].label || id, coin: assetFor(id), t: readTrades(users.isOwner(uid) ? id : ppId(uid, id)) });
-  if (show !== "paper" && uid && users.hasKalshiKey(uid)) {
+  const sets = [], mode = ["crypto", "comm", "sports"].includes(req.query.mode) ? req.query.mode : "crypto", owner = !!uid && users.isOwner(uid);
+  // each app side only reports its own markets: crypto (gold and silver stay with crypto for non-admin accounts), commodities, sports
+  const inSide = (c) => mode === "sports" ? false : mode === "comm" ? COMM_SIDE.has(c) : !COMM_ONLY.has(c) && !(owner && (c === "GOLD" || c === "SILVER"));
+  if (show !== "live") if (uid) for (const id of Object.keys(botmod.PRESETS)) { const c = assetFor(id); if (inSide(c)) sets.push({ id, label: botmod.PRESETS[id].label || id, coin: c, t: readTrades(owner ? id : ppId(uid, id)) }); }
+  if (show !== "live" && uid && mode === "comm") for (const m of saved) if (savedOwned(m, uid)) { const c = (m.tester && m.tester.coin) || "BTC"; if (inSide(c)) sets.push({ id: m.id, label: m.name || m.id, coin: c, t: readTrades(m.id) }); }
+  if (show !== "paper" && uid && mode === "crypto" && users.hasKalshiKey(uid)) {
     let rows = []; try { rows = await liveFor(uid).settled(); } catch {}
     const by = {}; for (const o of liveFor(uid).state.orders || []) if (o.filled > 0 && !by[o.ticker]) by[o.ticker] = o; const ent = liveFor(uid).state.ent || {};
     const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
