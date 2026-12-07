@@ -67,7 +67,7 @@ export async function fetchPythMinutes(fromSec, toSec, symbol) {
 }
 export async function fetchBtcMinutes(fromSec, toSec, product = "BTC-USD") {
   const map = new Map(); // candle start (sec) -> close
-  if (/^Metal\./.test(product)) return fetchPythMinutes(fromSec, toSec, product);
+  if (/^(Metal|Commodities)\./.test(product)) return fetchPythMinutes(fromSec, toSec, product);
   for (let a = Math.floor(fromSec / 60) * 60; a < toSec; a += 290 * 60) {
     const b = Math.min(a + 290 * 60, Math.ceil(toSec / 60) * 60);
     const u = "https://api.exchange.coinbase.com/products/" + product + "/candles?granularity=60&start=" + new Date(a * 1000).toISOString() + "&end=" + new Date(b * 1000).toISOString();
@@ -268,7 +268,7 @@ export async function deepRun(days, perDay = 12) {
 }
 
 // ---- Deeper history for other coins (ETH, SOL), kept apart from Bitcoin so the tester can replay any of them ----
-export const COINS = { BTC: { series: "KXBTC15M", product: "BTC-USD", label: "Bitcoin" }, ETH: { series: "KXETH15M", product: "ETH-USD", label: "Ethereum" }, SOL: { series: "KXSOL15M", product: "SOL-USD", label: "Solana" }, XRP: { series: "KXXRP15M", product: "XRP-USD", label: "XRP" }, DOGE: { series: "KXDOGE15M", product: "DOGE-USD", label: "Dogecoin" }, BNB: { series: "KXBNB15M", product: "BNB-USD", label: "BNB" }, NEAR: { series: "KXNEAR15M", product: "NEAR-USD", label: "NEAR" }, GOLD: { series: "KXGOLD15M", product: "Metal.XAU/USD", src: "pyth", label: "Gold" }, SILVER: { series: "KXSILVER15M", product: "Metal.XAG/USD", src: "pyth", label: "Silver" } };
+export const COINS = { BTC: { series: "KXBTC15M", product: "BTC-USD", label: "Bitcoin" }, ETH: { series: "KXETH15M", product: "ETH-USD", label: "Ethereum" }, SOL: { series: "KXSOL15M", product: "SOL-USD", label: "Solana" }, XRP: { series: "KXXRP15M", product: "XRP-USD", label: "XRP" }, DOGE: { series: "KXDOGE15M", product: "DOGE-USD", label: "Dogecoin" }, BNB: { series: "KXBNB15M", product: "BNB-USD", label: "BNB" }, NEAR: { series: "KXNEAR15M", product: "NEAR-USD", label: "NEAR" }, GOLD: { series: "KXGOLD15M", product: "Metal.XAU/USD", src: "pyth", label: "Gold" }, SILVER: { series: "KXSILVER15M", product: "Metal.XAG/USD", src: "pyth", label: "Silver" }, WTI: { series: "KXWTI15M", product: "Commodities.Index.PYTHOIL/USD", src: "pyth", label: "WTI Oil" }, BRENT: { series: "KXBRENT15M", product: "Commodities.Index.BRENT/USD", src: "pyth", label: "Brent Oil" }, NATGAS: { series: "KXNATGAS15M", product: "Commodities.Index.NATGAS/USD", src: "pyth", label: "Natural Gas" }, COPPER: { series: "KXCOPPER15M", product: "Commodities.Index.COPPER/USD", src: "pyth", label: "Copper" }, PLATINUM: { series: "KXPLATINUM15M", product: "Metal.XPT/USD", src: "pyth", label: "Platinum" }, PALLADIUM: { series: "KXPALLADIUM15M", product: "Metal.XPD/USD", src: "pyth", label: "Palladium" } };
 export const coinOk = (c) => Object.prototype.hasOwnProperty.call(COINS, c);
 const xs = {};
 const XS = (a) => xs[a] || (xs[a] = { samples: [], deep: { status: "idle", days: 0, phase: "", done: 0, total: 0, added: 0, started: 0, finished: 0, error: null } });

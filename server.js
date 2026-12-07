@@ -6,6 +6,7 @@ try { const u = await import("undici"); u.setGlobalDispatcher(new u.Agent({ keep
 import * as botmod from "./bot.js";
 import * as hist from "./history.js";
 import * as extras from "./extras.js";
+import * as sports from "./sports.js";
 const samplesWith = (c) => { const a = hist.samplesFor(c); try { extras.attach(c, a); } catch {} return a; }; // stored samples plus volume/level data where it has been built
 import * as strat from "./strategy.js";
 import * as users from "./users.js";
@@ -88,7 +89,8 @@ async function seedTrace() {
   } catch {}
 }
 // Fast refresh (3s) of just the open 15-minute Bitcoin markets, so the live panel prices stay fresh.
-const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "NEAR", "GOLD", "SILVER"]; // coins besides Bitcoin
+const COMM_ONLY = new Set(["WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM"]); // commodity-only markets (admin Commodities mode)
+const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "NEAR", "GOLD", "SILVER", "WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM"]; // coins besides Bitcoin
 const pastC = Object.fromEntries(ALT.map((a) => [a, []]));
 async function pastLoop() {
   for (;;) {
@@ -134,7 +136,7 @@ async function crypto15Loop() {
   }
 }
 // ---- Charts page: the three live Kalshi crypto 15-minute markets (Bitcoin, Ethereum, Solana) ----
-const CHART_COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", NEAR: "NEAR", GOLD: "Gold", SILVER: "Silver" };
+const CHART_COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", NEAR: "NEAR", GOLD: "Gold", SILVER: "Silver", WTI: "WTI Oil", BRENT: "Brent Oil", NATGAS: "Natural Gas", COPPER: "Copper", PLATINUM: "Platinum", PALLADIUM: "Palladium" };
 function chartData(coin, { trace = true, since = 65 * 60000 } = {}) {
   const now = Date.now();
   if (coin === "BTC") {
@@ -417,12 +419,12 @@ export function currentBtcMarket(now = Date.now(), markets = live.markets) {
   return m ? { ticker: m.ticker, close: Date.parse(m.close), yesAsk: q.yes, noAsk: q.no, target: m.floor, spot: adjBtc(btc).spot, vol: btc.vol30 || btc.vol } : null;
 }
 // Other coins (ETH, SOL): each has its own spot price, 30-minute volatility and current 15-minute market, for the paper bots that trade them
-const feedsC = Object.fromEntries([["ETH", "ETH-USD", 0.6], ["SOL", "SOL-USD", 0.8], ["XRP", "XRP-USD", 0.9], ["DOGE", "DOGE-USD", 1.0], ["BNB", "BNB-USD", 0.5], ["NEAR", "NEAR-USD", 1.1], ["GOLD", "Metal.XAU/USD", 0.15], ["SILVER", "Metal.XAG/USD", 0.35]].map(([a, p, vol]) => [a, { series: "KX" + a + "15M", pyth: /^Metal\./.test(p), product: p, spot: null, vol, ts: 0, mk: null, mkTs: 0 }]));
+const feedsC = Object.fromEntries([["ETH", "ETH-USD", 0.6], ["SOL", "SOL-USD", 0.8], ["XRP", "XRP-USD", 0.9], ["DOGE", "DOGE-USD", 1.0], ["BNB", "BNB-USD", 0.5], ["NEAR", "NEAR-USD", 1.1], ["GOLD", "Metal.XAU/USD", 0.15], ["SILVER", "Metal.XAG/USD", 0.35], ["WTI", "Commodities.Index.PYTHOIL/USD", 0.25], ["BRENT", "Commodities.Index.BRENT/USD", 0.25], ["NATGAS", "Commodities.Index.NATGAS/USD", 0.5], ["COPPER", "Commodities.Index.COPPER/USD", 0.2], ["PLATINUM", "Metal.XPT/USD", 0.3], ["PALLADIUM", "Metal.XPD/USD", 0.45]].map(([a, p, vol]) => [a, { series: "KX" + a + "15M", pyth: /^(Metal|Commodities)\./.test(p), product: p, spot: null, vol, ts: 0, mk: null, mkTs: 0 }]));
 const traceC = Object.fromEntries(ALT.map((a) => [a, []]));
 // Gold and silver prices come from Pyth (the source Kalshi settles on): live price from Hermes, recent minutes from Benchmarks.
 const pythIds = {};
 async function pythSpot(f) {
-  if (!pythIds[f.product]) { const j = await getJson("https://hermes.pyth.network/v2/price_feeds?query=" + encodeURIComponent(f.product.split(".")[1].split("/")[0]) + "&asset_type=metal"); const m = (Array.isArray(j) ? j : []).find((x) => x.attributes && x.attributes.symbol === f.product); if (m) pythIds[f.product] = m.id; }
+  if (!pythIds[f.product]) { const base = f.product.split("/")[0].split(".").pop(); const j = await getJson("https://hermes.pyth.network/v2/price_feeds?query=" + encodeURIComponent(base)); const m = (Array.isArray(j) ? j : []).find((x) => x.attributes && x.attributes.symbol === f.product); if (m) pythIds[f.product] = m.id; }
   const id = pythIds[f.product]; if (!id) return 0;
   const j = await getJson("https://hermes.pyth.network/v2/updates/price/latest?parsed=true&ids[]=" + id), p = j && j.parsed && j.parsed[0] && j.parsed[0].price;
   return p ? Number(p.price) * Math.pow(10, Number(p.expo)) : 0;
@@ -523,7 +525,7 @@ const COMM = [["BRENT","Brent Oil","🛢️"],["WTI","WTI Oil","🛢️"],["NATG
 let commCache = { t: 0, j: null };
 const commCents = (d) => (d == null || d === "" ? null : Math.round(Number(d) * 100));
 async function commLoad() {
-  const get = async (series, n) => { try { return (await getJson(`${BASE}/markets?series_ticker=${series}&status=open&limit=${n}`)).markets || []; } catch { return null; } };
+  const get = async (series, n) => { for (let i = 0; i < 2; i++) { try { return (await getJson(`${BASE}/markets?series_ticker=${series}&status=open&limit=${n}`)).markets || []; } catch { await new Promise((r) => setTimeout(r, 400)); } } return null; };
   const items = await Promise.all(COMM.map(async ([k, name, icon]) => {
     const [m15, mh] = await Promise.all([get("KX" + k + "15M", 5), ["BRENT","NATGAS","COPPER"].includes(k) ? Promise.resolve([]) : get("KX" + k + "H", 200)]);
     const m = (m15 || []).sort((a, b) => Date.parse(a.close_time) - Date.parse(b.close_time))[0];
@@ -536,6 +538,9 @@ async function commLoad() {
 app.get("/api/commodities", users.requireOwner, async (_req, res) => {
   try { if (!commCache.j || Date.now() - commCache.t > 8000) commCache = { t: Date.now(), j: await commLoad() }; res.json(commCache.j); } catch (e) { res.status(502).json({ error: "Could not load commodity markets." }); }
 });
+// Sports mode (admin only)
+app.get("/api/sports", users.requireOwner, async (_req, res) => { try { res.json({ ...(await sports.live()), history: sports.summary() }); } catch (e) { res.status(502).json({ error: "Could not load sports markets." }); } });
+app.post("/api/sports/history", users.requireOwner, (_req, res) => { sports.run(365); res.json(sports.summary()); });
 app.get("/api/admin/extras", users.requireOwner, (_req, res) => res.json(Object.fromEntries(Object.keys(hist.COINS).map((c) => [c, { label: hist.COINS[c].label, markets: hist.samplesFor(c).length, ...extras.info(c) }]))));
 app.post("/api/admin/extras/build", users.requireOwner, (req, res) => { const c = String((req.body || {}).coin || "BTC"); if (!hist.coinOk(c)) return res.status(400).json({ error: "Unknown coin." }); extras.build(c, hist.samplesFor(c)); res.json({ ok: true }); });
 import { POSTS as REDDIT } from "./reddit.js";
@@ -1188,8 +1193,8 @@ app.get("/api/status", (_req, res) => res.json({ ...progress() }));
 app.get("/api/dl", (_req, res) => { // everything that is downloading right now, for the bar at the top of the home page
   const items = [], st = hist.state;
   if (st.status === "running" && hist.getSamples().length < 150) items.push({ k: "learn", t: "Learning from past Kalshi markets", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
-  for (const c of Object.keys(hist.COINS)) { const d = hist.deepInfoFor(c); if (d && d.status === "running" && d.total >= 300) items.push({ k: "hist:" + c, t: "Downloading " + hist.COINS[c].label + " price history", p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
-  for (const j of extras.runningJobs()) items.push({ k: "x:" + j.coin, t: "Downloading " + hist.COINS[j.coin].label + " volume and price levels", p: j.p });
+  for (const c of Object.keys(hist.COINS).filter((x) => !COMM_ONLY.has(x))) { const d = hist.deepInfoFor(c); if (d && d.status === "running" && d.total >= 300) items.push({ k: "hist:" + c, t: "Downloading " + hist.COINS[c].label + " price history", p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
+  for (const j of extras.runningJobs().filter((x) => !COMM_ONLY.has(x.coin))) items.push({ k: "x:" + j.coin, t: "Downloading " + hist.COINS[j.coin].label + " volume and price levels", p: j.p });
   res.json({ items });
 });
 // ---- legal pages (Terms and Privacy): fill COMPANY_NAME, SUPPORT_EMAIL in the environment ----
@@ -1250,6 +1255,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   // (for example Kalshi answers "too many requests"), try again until it completes.
   const loadHistory = async () => { await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
   setTimeout(loadHistory, 3000);
+  sports.load(); setTimeout(() => { sports.run(365).catch(() => {}); setInterval(() => { sports.run(365).catch(() => {}); }, 24 * 3600 * 1000); }, 120000);
   hist.loadDeep(); hist.loadRecentBtc(); hist.loadBrti(); setInterval(() => { hist.saveBrti(); if (biasEma !== null) hist.setBtcBias(biasEma); }, 60000); startFeed(); startBrti(); accountLoop(); botLoop(); pastLoop(); crawlLoop(); btcLoop(); btcMarketLoop(); crypto15Loop(); for (const a of ALT) { coinLoop(a); hist.loadDeepFor(a); } seedTrace();
   // Ethereum and Solana get the same history as Bitcoin (60 days of every market + a year sampled), downloaded once and saved in DATA_DIR. After Bitcoin has loaded, one coin at a time
   // (to stay inside Kalshi's rate limit); then every hour the new markets are added, and once a day the new days of the year.

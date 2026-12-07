@@ -42,7 +42,7 @@ export const levelsFor = (closeSec, hour, day) => { // what was already known wh
 export async function build(coin, samples) {
   if (jobs[coin] && jobs[coin].status === "running") return jobs[coin];
   const job = (jobs[coin] = { status: "running", p: 0, started: Date.now(), err: null }); const product = (COINS[coin] || {}).product;
-  if (/^Metal\./.test(product || "")) { job.status = "error"; job.err = "Volume data is not available for gold and silver."; return; }
+  if (/^(Metal|Commodities)\./.test(product || "")) { job.status = "error"; job.err = "Volume data is not available for metals, oil, gas and copper."; return; }
   (async () => {
     if (!product || samples.length < 100) throw new Error("No stored market history for " + coin + " yet. Download history first.");
     const closes = samples.map((s) => s.close), lo = Math.min(...closes), hi = Math.max(...closes);
@@ -63,7 +63,7 @@ export async function build(coin, samples) {
 // Live data for the paper and live bots: the latest minute volumes plus hourly and daily candles, refreshed in the background about every 45 seconds.
 const live = {};
 export function liveGet(coin) {
-  const L = live[coin] || (live[coin] = { at: 0, busy: false, data: null }), product = (COINS[coin] || {}).product; if (!product || /^Metal\./.test(product)) return null;
+  const L = live[coin] || (live[coin] = { at: 0, busy: false, data: null }), product = (COINS[coin] || {}).product; if (!product || /^(Metal|Commodities)\./.test(product)) return null;
   if (Date.now() - L.at > 45000 && !L.busy) {
     L.busy = true; const now = Math.floor(Date.now() / 1000);
     Promise.all([candles(product, 60, now - 40 * 60, now + 60, 290), candles(product, 3600, now - 4 * 3600, now + 3600, 290), candles(product, 86400, now - 10 * 86400, now + 86400, 290)]).then(([m, h, d]) => {
