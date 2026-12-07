@@ -185,14 +185,14 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
             const sz = Number(e.side === "yes" ? (mk.yes_ask_size_fp ?? mk.yes_ask_size) : (mk.no_ask_size_fp ?? mk.no_ask_size)); if (Number.isFinite(sz)) miss.size = sz;
             const key = nowAsk == null ? "none" : nowAsk > limit ? "moved" : "vanished"; const ms = (S.mstat ||= { since: now(), total: 0, moved: 0, vanished: 0, none: 0, rescued: 0 }); ms.total++; ms[key]++;
             let na = nowAsk, nsz = Number.isFinite(sz) ? sz : null; const tries = [];
-            for (let n = 1; n <= 2; n++) { // up to two retries at the fresh price, sized to what is actually offered
+            for (let n = 1; n <= 4; n++) { // up to four retries at the fresh price, sized to what is actually offered
               if (na == null || na > limit || !(e.close > now() + 10000) || !S.armed || S.endAfter) break;
               const need = count - (rec.filled || 0), cnt = nsz != null && nsz >= 1 ? Math.min(need, Math.floor(nsz)) : need; if (cnt < 1) break;
               const rN = (await api.post("/portfolio/events/orders", { ...body, count: String(cnt), client_order_id: (body.client_order_id.slice(0, 60) + "_r" + n) })) || {}, fN = Number(rN.fill_count) || 0, aN = Number(rN.average_fill_price);
               tries.push(fN > 0 ? `filled ${fN}/${cnt}` : "no fill");
               if (fN > 0) { rec.filled = (rec.filled || 0) + fN; rec.status = rec.filled < count ? "partial" : "filled"; rec.cost = (rec.cost || 0) + (Number.isFinite(aN) ? Math.round(fN * (e.side === "yes" ? aN : 1 - aN) * 100) : 0); rec.retried = true; }
               if ((rec.filled || 0) >= count) break;
-              if (n < 2) { try { const m2 = ((await api.get("/markets/" + encodeURIComponent(e.ticker))) || {}).market || {}; na = cn(e.side === "yes" ? m2.yes_ask_dollars : m2.no_ask_dollars); const z = Number(e.side === "yes" ? (m2.yes_ask_size_fp ?? m2.yes_ask_size) : (m2.no_ask_size_fp ?? m2.no_ask_size)); nsz = Number.isFinite(z) ? z : null; } catch { break; } }
+              if (n < 4) { try { const m2 = ((await api.get("/markets/" + encodeURIComponent(e.ticker))) || {}).market || {}; na = cn(e.side === "yes" ? m2.yes_ask_dollars : m2.no_ask_dollars); const z = Number(e.side === "yes" ? (m2.yes_ask_size_fp ?? m2.yes_ask_size) : (m2.no_ask_size_fp ?? m2.no_ask_size)); nsz = Number.isFinite(z) ? z : null; } catch { break; } }
             }
             if (tries.length) miss.retry = tries.join(", then "); if (rec.filled > 0) ms.rescued++;
           } catch (er) { miss.err = String(er.message || er).slice(0, 80); }
