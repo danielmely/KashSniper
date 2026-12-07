@@ -794,7 +794,7 @@ function drawPresets(){const box=$('presets');if(!box||!S.bots)return;try{cmpDra
  x+='<div class="hint" style="margin-top:12px">Past results do not guarantee future ones. The edge is small, so use these to test, not to bet real money yet.</div>';
  setIf('presets',x);
  const on=all.filter(k=>S.bots[k].enabled).length,hp=$('hubP');if(hp)hp.textContent=on+' of '+all.length+' running'}
-async function savedDup(id){try{const r=await fetch('/api/saved/duplicate',{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({id})}),j=await r.json();if(!r.ok){cmToast(j.error||'Could not duplicate.');return}cmToast('Duplicated as '+j.name)}catch(e){cmToast('Could not duplicate.')}await botFetch()}
+async function savedDup(id){try{const r=await fetch('/api/saved/duplicate',{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({id})}),j=await r.json();if(!r.ok){cmToast(j.error||'Could not duplicate.');return}quickNote('✓ Bot duplicated')}catch(e){cmToast('Could not duplicate.')}await botFetch()}
 function renameOpen(id){renId=id;drawPresets();setTimeout(()=>{const i=$('rn_'+id);if(i){i.focus();i.select()}},30)}
 async function renameSave(id){const el=$('rn_'+id),n=(el||{}).value;if(el)el.blur();if(!n||!n.trim()){renId=null;drawPresets();return}
  try{await fetch('/api/saved/rename',{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({id,name:n})})}catch(e){}renId=null;await botFetch()}
@@ -1650,6 +1650,7 @@ function pvSet(on){if(on&&!(BALREAL&&BALREAL.owner))return;PV=!!on;clearTimeout(
 window.addEventListener('keydown',e=>{if(e.key==='Escape'&&PV)pvSet(false)});
 function adSetDraw(){const o=!!(balJ&&balJ.owner),c=$('adSet');if(!c)return;c.style.display=o?'':'none';const f=(id,v)=>{const e=$(id);e.classList.toggle('on',v);e.setAttribute('aria-checked',String(v))};f('swSkipStart',CFG.skipStart!==false);f('swSkipGo',!!CFG.skipGo);f('swOb',CFG.showOb!==false)}
 
+function quickNote(m){try{hap('success')}catch(e){}const d=document.createElement('div');d.setAttribute('role','status');d.textContent=m;d.style.cssText='position:fixed;left:50%;top:45%;transform:translate(-50%,-50%) scale(.92);z-index:20000;background:rgba(28,33,41,.96);color:#fff;border:1px solid var(--bd);border-radius:16px;padding:16px 24px;font-size:17px;font-weight:700;box-shadow:0 10px 30px rgba(0,0,0,.5);opacity:0;transition:opacity .18s,transform .18s;pointer-events:none;max-width:80vw;text-align:center';document.body.appendChild(d);requestAnimationFrame(()=>{d.style.opacity='1';d.style.transform='translate(-50%,-50%) scale(1)'});setTimeout(()=>{d.style.opacity='0'},1100);setTimeout(()=>d.remove(),1400)}
 function cmToast(m){const t=$('toasts');if(!t)return;const d=document.createElement('div');d.className='toast e';d.textContent=m;t.appendChild(d);setTimeout(()=>d.remove(),3500)}
 const CM={room:null,after:0,msgs:[],me:'',prof:null,t:null,busy:false};
 const cmBl=()=>{try{return JSON.parse(localStorage.getItem('kc_blocked')||'[]')}catch(e){return[]}};
