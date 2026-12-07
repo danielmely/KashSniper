@@ -39,7 +39,7 @@ export async function live() {
 
 // ---- a year of settled results ----
 let rows = []; // { s: series, e: event, w: team, c: close (sec), r: 1 won / 0 lost, p: price (cents) a day before, v: volume }
-export const state = { status: "idle", done: 0, total: LEAGUES.length, phase: "", started: 0, finished: 0, error: null, count: 0 };
+export const state = { status: "idle", sub: 0, done: 0, total: LEAGUES.length, phase: "", started: 0, finished: 0, error: null, count: 0 };
 export function load() { try { const j = JSON.parse(fs.readFileSync(FILE, "utf8")); if (Array.isArray(j.rows)) { rows = j.rows; state.count = rows.length; state.finished = j.at || 0; if (rows.length) state.status = "done"; } } catch {} return rows.length; }
 function save() { try { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify({ v: 1, at: state.finished || Date.now(), rows })); } catch {} }
 // One row per game: the first-listed outcome, with its price an hour before the game started (a price someone could really have traded at).
@@ -74,10 +74,10 @@ export async function run(days = 365, maxPerLeague = 2500) {
       }
       let list = [...cands.values()].sort((a, b) => a.c - b.c);
       if (list.length > maxPerLeague) { const k = list.length / maxPerLeague; list = Array.from({ length: maxPerLeague }, (_, i) => list[Math.floor(i * k)]); }
-      state.phase = "Reading " + name + " prices (" + list.length + " games)";
-      let i = 0; const worker = async () => { while (i < list.length) { const x = list[i++]; const p = await pregame(x); if (p != null) have.set(x.e, { s: x.s, e: x.e, w: x.w, c: x.c, r: x.r, p, v: x.v }); await sleep(60); } };
+      state.phase = "Reading " + name + " prices (" + list.length + " games)"; state.sub = 0;
+      let i = 0; const worker = async () => { while (i < list.length) { const x = list[i++]; state.sub = i / list.length; const p = await pregame(x); if (p != null) have.set(x.e, { s: x.s, e: x.e, w: x.w, c: x.c, r: x.r, p, v: x.v }); await sleep(60); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
-      state.done++; rows = [...have.values()]; state.count = rows.length; if (state.done % 4 === 0) save();
+      state.done++; state.sub = 0; rows = [...have.values()]; state.count = rows.length; if (state.done % 4 === 0) save();
     }
     rows = [...have.values()].filter((x) => x.c >= from).sort((a, b) => a.c - b.c); state.count = rows.length; state.status = "done"; state.finished = Date.now(); state.phase = ""; save();
   } catch (e) { state.status = "error"; state.error = String(e.message || e).slice(0, 160); }

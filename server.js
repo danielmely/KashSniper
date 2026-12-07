@@ -1190,11 +1190,12 @@ export function overview(samples = hist.getSamples()) {
 app.get("/api/overview", (_req, res) => res.json({ total: hist.getSamples().length, minutes: overview() }));
 app.get("/api/account", (_req, res) => res.json({ ...account, keySet: !!(process.env.KALSHI_KEY_ID && process.env.KALSHI_PRIVATE_KEY) }));
 app.get("/api/status", (_req, res) => res.json({ ...progress() }));
-app.get("/api/dl", (_req, res) => { // everything that is downloading right now, for the bar at the top of the home page
-  const items = [], st = hist.state;
-  if (st.status === "running" && hist.getSamples().length < 150) items.push({ k: "learn", t: "Learning from past Kalshi markets", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
-  for (const c of Object.keys(hist.COINS).filter((x) => !COMM_ONLY.has(x))) { const d = hist.deepInfoFor(c); if (d && d.status === "running" && d.total >= 300) items.push({ k: "hist:" + c, t: "Downloading " + hist.COINS[c].label + " price history", p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
-  for (const j of extras.runningJobs().filter((x) => !COMM_ONLY.has(x.coin))) items.push({ k: "x:" + j.coin, t: "Downloading " + hist.COINS[j.coin].label + " volume and price levels", p: j.p });
+app.get("/api/dl", (req, res) => { // everything that is downloading right now, for the bar at the top of the home page
+  const items = [], st = hist.state, mode = String(req.query.mode || "crypto"), COMM_MODE = new Set([...COMM_ONLY, "GOLD", "SILVER"]);
+  if (mode === "sports") { const q = sports.state; if (q.status === "running") items.push({ k: "sports", t: "Downloading the past year of sports results" + (q.phase ? " · " + q.phase : ""), p: q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : 0 }); return res.json({ items }); }
+  if (mode !== "comm" && st.status === "running" && hist.getSamples().length < 150) items.push({ k: "learn", t: "Learning from past Kalshi markets", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
+  for (const c of Object.keys(hist.COINS).filter((x) => (mode === "comm" ? COMM_MODE.has(x) : !COMM_ONLY.has(x)))) { const d = hist.deepInfoFor(c); if (d && d.status === "running" && d.total >= 300) items.push({ k: "hist:" + c, t: "Downloading " + hist.COINS[c].label + " price history", p: d.total ? Math.min(1, d.done / d.total) : 0 }); }
+  for (const j of extras.runningJobs().filter((x) => (mode === "comm" ? COMM_MODE.has(x.coin) : !COMM_ONLY.has(x.coin)))) items.push({ k: "x:" + j.coin, t: "Downloading " + hist.COINS[j.coin].label + " volume and price levels", p: j.p });
   res.json({ items });
 });
 // ---- legal pages (Terms and Privacy): fill COMPANY_NAME, SUPPORT_EMAIL in the environment ----
