@@ -653,6 +653,10 @@ app.get("/api/live/estimate", users.requireUser, (req, res) => { // combined est
   const today = byDay[et(Date.now())] ? out.find((o) => o.d === et(Date.now())) : null;
   res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt });
 });
+app.get("/api/live/marks", users.requireUser, (req, res) => { // live sell prices (bids) of the markets a user has open, from the real-time Kalshi quote feed
+  const out = {}; for (const t of String(req.query.t || "").split(",").filter((x) => /^[A-Z0-9.-]{3,60}$/.test(x)).slice(0, 10)) { qWatch(t); const q = qt[t]; if (q && Date.now() - q.ts < 20000) out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts }; }
+  res.json(out);
+});
 app.get("/api/live", users.requireUser, wrap(async (req, res) => res.json({ ...(await liveFor(req.uid).view()), bots: liveBots(req.uid), keysEnabled: users.keysEnabled(), sub: { ...users.subInfo(req.uid), appToken: users.appToken(req.uid), price: "$4.99", period: "month", stripe: stripe.enabled() } })));
 const newsView = (uid) => { const c = users.getNewsBlock(uid); return { ...c, owner: users.isOwner(uid), paid: users.isSubscribed(uid), today: cal.todayET(), reason: cal.newsReason({ on: true, scope: c.scope }), blockedNow: !!(c.on && cal.newsReason(c)) }; };
 app.get("/api/me/newsblock", users.requireUser, (req, res) => res.json(newsView(req.uid)));
