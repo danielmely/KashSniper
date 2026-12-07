@@ -683,10 +683,18 @@ app.get("/api/live/candles", users.requireUser, wrap(async (req, res) => {
   }
   res.json({ coin, c });
 }));
-app.get("/api/live/marks", users.requireUser, (req, res) => { // live sell prices (bids) of the markets a user has open, from the real-time Kalshi quote feed
-  const out = {}; for (const t of String(req.query.t || "").split(",").filter((x) => /^[A-Z0-9.-]{3,60}$/.test(x)).slice(0, 10)) { qWatch(t); const q = qt[t]; if (q && Date.now() - q.ts < 20000) out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts }; }
+const markRest = new Map(); // ticker -> { t, v }: bids read from Kalshi's market page when the quote stream has been quiet (a quiet market sends no updates, so its price would otherwise go missing)
+app.get("/api/live/marks", users.requireUser, wrap(async (req, res) => { // live sell prices (bids) of the markets a user has open, from the real-time Kalshi quote feed
+  const out = {}, cn = (x) => { const n = Math.round(parseFloat(x) * 100); return Number.isFinite(n) ? n : null; };
+  for (const t of String(req.query.t || "").split(",").filter((x) => /^[A-Z0-9.-]{3,60}$/.test(x)).slice(0, 10)) {
+    qWatch(t); const q = qt[t];
+    if (q && Date.now() - q.ts < 8000) { out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts }; continue; }
+    let r = markRest.get(t);
+    if (!r || Date.now() - r.t > 2500) { try { const m = ((await getJson(BASE + "/markets/" + encodeURIComponent(t))) || {}).market || {}, yb = cn(m.yes_bid_dollars), nb = cn(m.no_bid_dollars); r = { t: Date.now(), v: yb != null && nb != null ? { yb, nb, age: 0 } : null }; markRest.set(t, r); } catch { r = r || null; } }
+    if (r && r.v) out[t] = r.v; else if (q && Date.now() - q.ts < 60000) out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts };
+  }
   res.json(out);
-});
+}));
 app.get("/api/live", users.requireUser, wrap(async (req, res) => res.json({ ...(await liveFor(req.uid).view()), bots: liveBots(req.uid), keysEnabled: users.keysEnabled(), sub: { ...users.subInfo(req.uid), appToken: users.appToken(req.uid), price: "$4.99", period: "month", stripe: stripe.enabled() } })));
 const newsView = (uid) => { const c = users.getNewsBlock(uid); return { ...c, owner: users.isOwner(uid), paid: users.isSubscribed(uid), today: cal.todayET(), reason: cal.newsReason({ on: true, scope: c.scope }), blockedNow: !!(c.on && cal.newsReason(c)) }; };
 app.get("/api/me/newsblock", users.requireUser, (req, res) => res.json(newsView(req.uid)));
