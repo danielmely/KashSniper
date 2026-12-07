@@ -1183,11 +1183,13 @@ setInterval(lvValLoad,1000);
 const lvCdSvg=(c)=>{if(!c.length)return'';const lo=Math.min(...c.map(x=>x.l)),hi=Math.max(...c.map(x=>x.h)),rg=(hi-lo)||1,H=60,y=v=>(4+(hi-v)/rg*(H-8)).toFixed(1);
  return `<svg viewBox="0 0 120 ${H}" style="width:120px;height:${H}px;flex:none" aria-hidden="true">${c.map((x,i)=>{const up=x.c>=x.o,col=up?'var(--g)':'var(--r)',cx=20+i*40,t=Math.min(+y(x.o),+y(x.c)),b=Math.max(+y(x.o),+y(x.c));return `<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${col}" stroke-width="2"/><rect x="${cx-9}" y="${t}" width="18" height="${Math.max(2,b-t).toFixed(1)}" rx="2" fill="${col}"/>`}).join('')}</svg>`};
 const lvCdCache={};
-async function lvCdLoad(){const el=$('lvCd');if(!el||document.hidden)return;const o=(window.LVO||[]).filter(x=>x.close>Date.now()),coins=[...new Set(o.map(x=>{const m=String(x.ticker).match(/^KX([A-Z]+?)(?:15M|D)?-/);return m?m[1]:''}).filter(Boolean))];
+let lvCdBusy=0;
+async function lvCdLoad(){const el=$('lvCd');if(!el||document.hidden||lvCdBusy)return;lvCdBusy=1;try{await lvCdRun()}finally{lvCdBusy=0}}
+async function lvCdRun(){const o=(window.LVO||[]).filter(x=>x.close>Date.now()),coins=[...new Set(o.map(x=>{const m=String(x.ticker).match(/^KX([A-Z]+?)(?:15M|D)?-/);return m?m[1]:''}).filter(Boolean))];
  for(const k of coins){try{const r=await fetch('/api/live/candles?coin='+k,{headers:authHdr()});if(r.ok){const j=await r.json();if(j.c&&j.c.length)lvCdCache[k]=j.c}}catch(e){}}
  const el2=$('lvCd');if(!el2)return;const hh=coins.filter(k=>lvCdCache[k]).map(k=>{const c=lvCdCache[k],l=c[c.length-1];return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px"><span class="small">Last 3 five-minute candles<br><b style="color:var(--tx)">${esc(LVC[k]||k)}</b> · now ${l.c>=100?l.c.toLocaleString(undefined,{maximumFractionDigits:2}):l.c}</span>${lvCdSvg(c)}</div>`}).join('');
  if(el2.__h!==hh){el2.innerHTML=hh;el2.__h=hh}const v=$('lvVal');if(v)LVV_HTML=v.innerHTML}
-setInterval(lvCdLoad,10000);setTimeout(lvCdLoad,1500);
+setInterval(lvCdLoad,1000);setTimeout(lvCdLoad,1500);
 
 function lvvSync(){const s=$('swLvVal');if(s){const on=CFG.lvVal!==false;s.classList.toggle('on',on);s.setAttribute('aria-checked',on)}}
 function lvvTog(){CFG.lvVal=CFG.lvVal===false;saveCfg();lvvSync();try{if($('real')&&$('rBot0'))drawReal('',true)}catch(e){}}
