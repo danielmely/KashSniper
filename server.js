@@ -548,13 +548,17 @@ app.get("/api/admin/reddit", users.requireOwner, (_req, res) => res.json(REDDIT.
 import { runSweep } from "./sweep.js";
 let SWEEP = { running: false, p: 0, res: null, err: null };
 try { SWEEP.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), "utf8")); } catch {}
-app.post("/api/admin/sweep", users.requireOwner, (_req, res) => {
-  if (SWEEP.running) return res.json({ running: true, p: SWEEP.p });
-  SWEEP = { ...SWEEP, running: true, p: 0, err: null };
-  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200); const r = await runSweep(samplesWith, coins, { days: 365, onProgress: (p) => { SWEEP.p = p; } }); SWEEP.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { SWEEP.err = String(e && e.message || e); } SWEEP.running = false; }, 10);
+const COMM_SW = ["WTI", "BRENT", "NATGAS", "GOLD", "SILVER", "COPPER", "PLATINUM", "PALLADIUM"], swMode = (q) => (q === "comm" ? "comm" : "crypto");
+const SWK = { crypto: SWEEP, comm: { running: false, p: 0, res: null, err: null } };
+try { SWK.comm.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep-comm.json"), "utf8")); } catch {}
+app.post("/api/admin/sweep", users.requireOwner, (req, res) => { // one sweep per app side: crypto coins on the crypto side, commodities on the commodities side
+  const mode = swMode((req.body || {}).mode || req.query.mode), W = SWK[mode];
+  if (W.running) return res.json({ running: true, p: W.p });
+  W.running = true; W.p = 0; W.err = null;
+  setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200 && (mode === "comm" ? COMM_SW.includes(c) : !COMM_SW.includes(c))); const r = await runSweep(samplesWith, coins, { days: 365, onProgress: (p) => { W.p = p; } }); W.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", mode === "comm" ? "sweep-comm.json" : "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { W.err = String(e && e.message || e); } W.running = false; }, 10);
   res.json({ running: true, p: 0 });
 });
-app.get("/api/admin/sweep", users.requireOwner, (_req, res) => res.json({ running: SWEEP.running, p: SWEEP.p, err: SWEEP.err, res: SWEEP.res }));
+app.get("/api/admin/sweep", users.requireOwner, (req, res) => { const W = SWK[swMode(req.query.mode)]; res.json({ running: W.running, p: W.p, err: W.err, res: W.res }); });
 // Signed request of any kind, used only by the real-money bot (live.js). Orders go to the trading host in KALSHI_TRADE_BASE.
 const TRADE_BASE = process.env.KALSHI_TRADE_BASE || process.env.KALSHI_BASE || "https://api.elections.kalshi.com/trade-api/v2";
 async function kalshiSend(method, pathAndQuery, body, { id = process.env.KALSHI_KEY_ID, pem = process.env.KALSHI_PRIVATE_KEY, fetchFn = fetch } = {}) {
