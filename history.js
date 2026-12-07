@@ -101,11 +101,11 @@ const slower = () => { paceMs = Math.min(2500, paceMs * 2); }, faster = () => { 
 export const _pace = () => paceMs;
 async function getJson(url) {
   let last;
-  for (let attempt = 0; attempt < 6; attempt++) {
+  for (let attempt = 0; attempt < 12; attempt++) { // a rate limit (429) is waited out for a few minutes before giving up
     try {
       const r = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(45000) });
       const text = await r.text();
-      if (r.status === 429 || r.status >= 500) { last = new Error("HTTP " + r.status); if (r.status === 429) slower(); const ra = Number(r.headers.get("retry-after")); await sleep(Math.min(15000, ra > 0 ? ra * 1000 : 1500 * 2 ** attempt)); continue; }
+      if (r.status === 429 || r.status >= 500) { last = new Error(r.status === 429 ? "Kalshi is rate limiting right now (HTTP 429)" : "HTTP " + r.status); if (r.status === 429) slower(); const ra = Number(r.headers.get("retry-after")); await sleep(Math.min(r.status === 429 ? 30000 : 15000, ra > 0 ? ra * 1000 : 1500 * 2 ** attempt)); continue; }
       faster();
       if (!r.ok) { const e = new Error("HTTP " + r.status + " " + text.slice(0, 160)); e.status = r.status; throw e; }
       return JSON.parse(text);
