@@ -618,7 +618,7 @@ function liveFor(uid) {
   let c = lives.get(uid);
   if (!c) {
     const file = path.join(LIVE_DIR(), uid + ".json"), keyOf = () => { const k = users.getKalshiKey(uid); if (!k) throw new Error("No Kalshi key connected."); return { id: k.id, pem: k.pem }; };
-    c = createLive({ tell: (kind, text) => { try { feed.add(uid, kind, text); } catch {} tg.send(uid, kind, text); }, botTickers: () => new Set((botOrdersByUser().get(uid) || []).map((o) => o.ticker)), ledger: (rec) => ledgerAdd(uid, rec), guard, newsBlocked: () => cal.newsReason(users.getNewsBlock(uid)), entitled: () => users.isSubscribed(uid), state: loadLive(file), persist: (st) => { try { fs.mkdirSync(LIVE_DIR(), { recursive: true }); fs.writeFileSync(file, JSON.stringify(st), { mode: 0o600 }); } catch {} }, getKeySet: () => users.hasKalshiKey(uid) && !!users.getKalshiKey(uid),
+    c = createLive({ tell: (kind, text) => { try { feed.add(uid, kind, text); } catch {} tg.send(uid, kind, text); if (kind === "start" && !users.isOwner(uid)) ownerTg(`${text} · ${(users.userList().find((u) => u.uid === uid) || {}).email || "a user"}`); }, botTickers: () => new Set((botOrdersByUser().get(uid) || []).map((o) => o.ticker)), ledger: (rec) => ledgerAdd(uid, rec), guard, newsBlocked: () => cal.newsReason(users.getNewsBlock(uid)), entitled: () => users.isSubscribed(uid), state: loadLive(file), persist: (st) => { try { fs.mkdirSync(LIVE_DIR(), { recursive: true }); fs.writeFileSync(file, JSON.stringify(st), { mode: 0o600 }); } catch {} }, getKeySet: () => users.hasKalshiKey(uid) && !!users.getKalshiKey(uid),
       api: { get: (p) => noted(kalshiReadWith(keyOf(), p)), post: (p, b) => noted(kalshiSend("POST", p, b, keyOf())), del: (p) => noted(kalshiSend("DELETE", p, undefined, keyOf())) } });
     lives.set(uid, c);
   }
@@ -742,6 +742,11 @@ hist.setOnKeep((r) => {
   if (!r.ok) { if (Date.now() - (keepErrAt[r.coin] || 0) < 6 * 3600e3) return; keepErrAt[r.coin] = Date.now(); }
   for (const o of users.userList()) if (users.isOwner(o.uid)) { dm.send(o.uid, text, { from: "System", quiet: true }); tg.send(o.uid, null, text); }
 });
+// Telegram alerts to the owner account(s) only: new accounts, referral-code copies and live bots started by other people
+function ownerTg(text) { try { for (const o of users.userList()) if (users.isOwner(o.uid)) tg.send(o.uid, null, text); } catch {} }
+function newAcct(before, how) { try { const l = users.userList(); if (l.length > before) { const n = l.reduce((a, b) => ((b.created || 0) > (a.created || 0) ? b : a)); ownerTg(`🆕 New account${how}: ${n.email}`); } } catch {} }
+const refSeen = new Map();
+app.post("/api/ref/copied", (req, res) => { const uid = users.optUid(req), k = uid || "ip|" + req.ip, t = Date.now(); if (!(t - (refSeen.get(k) || 0) < 86400000)) { refSeen.set(k, t); const em = uid ? (users.userList().find((u) => u.uid === uid) || {}).email : null; ownerTg(`🎟️ ${em || "A visitor (not signed in)"} copied your Kalshi referral code`); } res.json({ ok: true }); });
 support.mount(app, users, wrap, {
   toAdmin: (text, kind) => { for (const o of users.userList()) if (users.isOwner(o.uid)) { feed.add(o.uid, "support", text.split("\n")[0]); tg.send(o.uid, kind === "ticket" ? "ticket" : "support", text); } }, // admin only: only owner accounts are ever notified
   toUser: (uid, text) => { dm.send(uid, "💬 " + text, { from: "Support" }); tg.send(uid, "support", "💬 Support replied: " + text.slice(0, 120)); },
@@ -953,7 +958,7 @@ app.post("/api/apple/notify", (req, res) => { // App Store Server Notifications 
   } catch (e) { res.status(400).json({ error: "invalid" }); }
 });
 // ---- accounts ----
-app.post("/api/auth/signup", (req, res) => { const r = users.signup(req.body && req.body.email, req.body && req.body.password, req.ip); res.status(r.ok ? 200 : 400).json(r); });
+app.post("/api/auth/signup", (req, res) => { const n0 = users.userList().length, r = users.signup(req.body && req.body.email, req.body && req.body.password, req.ip); if (r.ok) newAcct(n0, ""); res.status(r.ok ? 200 : 400).json(r); });
 import { verifyIdentityToken } from "./appleauth.js";
 // ---- leaderboard: opt-in, real-money results under the chat name; refreshed from each user's cached P&L at most every 5 minutes
 let lbCache = { t: 0, rows: [], busy: null };
@@ -973,7 +978,7 @@ app.post("/api/leaderboard/join", users.requireUser, wrap(async (req, res) => { 
 app.post("/api/auth/apple", wrap(async (req, res) => {
   const b = req.body || {}, v = await verifyIdentityToken(b.identityToken, { nonce: b.nonce });
   if (!v.ok) return res.status(401).json(v);
-  const r = users.appleSignIn(v, req.ip); res.status(r.ok ? 200 : 400).json(r);
+  const n0 = users.userList().length, r = users.appleSignIn(v, req.ip); if (r.ok) newAcct(n0, " (Apple)"); res.status(r.ok ? 200 : 400).json(r);
 }));
 app.post("/api/auth/login", (req, res) => { const r = users.login(req.body && req.body.email, req.body && req.body.password, req.ip); res.status(r.ok ? 200 : 401).json(r); });
 app.post("/api/auth/logout", (req, res) => { users.logout(users.tokenFromReq(req)); res.json({ ok: true }); });
