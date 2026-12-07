@@ -292,6 +292,9 @@ export function loadState(id = "custom", presetKey = null) {
 }
 const pending = {};
 export function forgetState(id) { clearTimeout(pending[id]); try { fs.unlinkSync(FILE(id)); } catch {} }
+export function flushState(S, id = "custom") { // write right now (used when the server is shutting down)
+  clearTimeout(pending[id]); fs.mkdirSync(path.dirname(FILE(id)), { recursive: true }); fs.writeFileSync(FILE(id), JSON.stringify({ ...S, plans: {} }));
+}
 export function saveState(S, id = "custom") {
   clearTimeout(pending[id]);
   pending[id] = setTimeout(() => { try { fs.mkdirSync(path.dirname(FILE(id)), { recursive: true }); fs.writeFileSync(FILE(id), JSON.stringify({ ...S, plans: {} })); } catch {} }, 500);

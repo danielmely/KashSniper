@@ -379,7 +379,7 @@ const lives = new Map(); // userId -> that user's real-money controller (live.js
 export function fanOut(botId, e) { for (const c of lives.values()) { if (c.state.armed && (c.state.botIds || [c.state.botId]).includes(botId)) c.onEntry(botId, e).catch(() => {}); } }
 // Every closed preset trade is also appended to a file that is never trimmed, so Reports can cover any length of time (the live state keeps only the latest 500).
 const REPORT_DIR = () => path.join(process.env.DATA_DIR || "./data", "reports");
-const tkey = (x) => [x.t, x.ticker, x.part, x.side, x.contracts].join("|");
+const tkey = (x) => [x.ticker, x.part, x.side, x.contracts, x.entry, Math.round((x.pnl || 0) * 100)].join("|"); // no time: the same bet settled twice (after a restart) counts once
 const archiveTrade = (id, tr) => { try { fs.mkdirSync(REPORT_DIR(), { recursive: true }); fs.appendFileSync(path.join(REPORT_DIR(), id + ".ndjson"), JSON.stringify(tr) + "\n"); } catch {} };
 function readTrades(id) {
   const seen = new Set(), out = [];
@@ -388,6 +388,7 @@ function readTrades(id) {
   for (const x of (bots[id] && bots[id].state.trades) || []) add(x); // trades from before the archive existed
   return out.sort((a, b) => a.t - b.t);
 }
+process.on("SIGTERM", () => { for (const id of Object.keys(bots)) { try { botmod.flushState(bots[id].state, id); } catch {} } process.exit(0); }); // a deploy restarts the app: save every bot first so settled bets are never settled twice
 const NEWS_FILE = () => path.join(process.env.DATA_DIR || "./data", "newsblock.json");
 let newsGlobal = (() => { try { const j = JSON.parse(fs.readFileSync(NEWS_FILE(), "utf8")); return { on: !!j.on, scope: j.scope === "all" ? "all" : "us" }; } catch { return { on: false, scope: "us" }; } })();
 const ppMeta = {}; // private paper copies of the preset bots: id -> preset key
@@ -494,7 +495,7 @@ function botStepNow() {
     const mkts = { BTC: live.ts && now - live.ts < 15000 ? currentBtcMarket(now) : null, ...Object.fromEntries(ALT.map((a) => [a, currentCoinMarket(a, now)])) };
     for (const id of botIds()) {
       const mkt = mkts[assetFor(id)];
-      const b = bots[id], sig = () => b.state.trades.length + b.state.lots.length + b.state.log.length + b.state.cash, before = sig();
+      const b = bots[id], sig = () => b.state.trades.length + b.state.lots.length + b.state.log.length + b.state.cash + (b.state.realized || 0) + (b.state.trades[0] ? b.state.trades[0].t : 0), before = sig(); // a lost bet changes none of the counts or the cash, so it needs its own signs or it is never saved and settles again after a restart
       b.step(now, mkt, botResults);
       if (sig() !== before) botmod.saveState(b.state, id);
     }
