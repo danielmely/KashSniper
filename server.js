@@ -864,6 +864,30 @@ function deployNote() {
     for (const u of users.userList()) dm.send(u.uid, text, { from: "Updates", quiet: true });
   } catch (e) { console.error("deploy note:", e.message || e); }
 }
+// One-time check on the connection-warming change: this evening (9 PM ET) the owner gets the order timing before vs after it went live.
+function timingCheck() {
+  try {
+    const D = process.env.DATA_DIR || "./data", f = path.join(D, "timing-check.json"); let st = {}; try { st = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
+    if (!st.split) { st = { split: Date.now(), done: false }; fs.mkdirSync(D, { recursive: true }); fs.writeFileSync(f, JSON.stringify(st)); }
+    if (st.done) return;
+    const et = (t) => ({ d: new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" }), h: Number(new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false })) % 24 });
+    const tick = () => {
+      try {
+        const n = et(Date.now()), sp = et(st.split); if (!(n.d > sp.d || (n.d === sp.d && sp.h < 21 && n.h >= 21))) return;
+        const rows = []; try { for (const line of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (line) try { rows.push(JSON.parse(line)); } catch {} } } catch {}
+        const ok = rows.filter((r) => Number.isFinite(r.orderMs) && r.t), wk = st.split - 7 * 86400000;
+        const med = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
+        const avg = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null), f1 = (v) => (v == null ? "n/a" : Math.round(v) + " ms");
+        const bef = ok.filter((r) => r.t >= wk && r.t < st.split), aft = ok.filter((r) => r.t >= st.split);
+        const line = (nm, l) => `${nm}: ${l.length} orders · order ${f1(med(l.map((r) => r.orderMs)))} typical, ${f1(avg(l.map((r) => r.orderMs)))} average · check ${f1(med(l.filter((r) => Number.isFinite(r.prepMs)).map((r) => r.prepMs)))} typical`;
+        const text = `⏱️ Order speed after keeping the connection warm\n${line("Before (prior 7 days)", bef)}\n${line("After (since the change)", aft)}${aft.length < 8 ? "\nOnly a few orders since the change, so this is a rough picture." : ""}`;
+        for (const o of users.userList()) if (users.isOwner(o.uid)) { dm.send(o.uid, text, { from: "System", quiet: true, long: true }); tg.send(o.uid, null, text); }
+        st.done = true; fs.writeFileSync(f, JSON.stringify(st)); clearInterval(iv);
+      } catch (e) { console.error("timing check:", e.message || e); }
+    };
+    const iv = setInterval(tick, 600000); if (iv.unref) iv.unref(); setTimeout(tick, 30000);
+  } catch (e) { console.error("timing check:", e.message || e); }
+}
 // One-time clean slate: every old inbox message is removed (all users), then the latest update line is the only thing anyone sees.
 function inboxReset() {
   try {
@@ -1285,6 +1309,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   // (for example Kalshi answers "too many requests"), try again until it completes.
   const loadHistory = async () => { await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
   setTimeout(loadHistory, 3000);
+  timingCheck();
   sports.load(); setTimeout(() => { sports.run(365).catch(() => {}); setInterval(() => { sports.run(365).catch(() => {}); }, 24 * 3600 * 1000); }, 120000);
   hist.loadDeep(); hist.loadRecentBtc(); hist.loadBrti(); setInterval(() => { hist.saveBrti(); if (biasEma !== null) hist.setBtcBias(biasEma); }, 60000); startFeed(); startBrti(); accountLoop(); botLoop(); pastLoop(); crawlLoop(); btcLoop(); btcMarketLoop(); crypto15Loop(); for (const a of ALT) { coinLoop(a); hist.loadDeepFor(a); } seedTrace();
   // Ethereum and Solana get the same history as Bitcoin (60 days of every market + a year sampled), downloaded once and saved in DATA_DIR. After Bitcoin has loaded, one coin at a time
