@@ -807,6 +807,10 @@ app.post("/api/admin/ban", users.requireOwner, wrap(async (req, res) => {
   }
   res.json(r);
 }));
+app.post("/api/admin/broadcast", users.requireOwner, (req, res) => { // one text to every user's inbox
+  const text = String((req.body || {}).text || ""); if (!text.trim()) return res.status(400).json({ error: "Type a message first." });
+  let n = 0; for (const u of users.userList()) if (dm.send(u.uid, text).ok) n++; res.json({ ok: true, count: n });
+});
 app.post("/api/admin/dm", users.requireOwner, (req, res) => {
   const b = req.body || {}, uid = String(b.uid || ""); if (!users.userList().some((u) => u.uid === uid)) return res.status(404).json({ error: "No such user." });
   const r = dm.send(uid, b.text); if (!r.ok) return res.status(400).json(r); res.json({ ok: true, dms: dm.list(uid, 10) });
@@ -860,7 +864,7 @@ async function tgDaily() {
   }
 }
 const tgDailyTimer = () => { const D = 86400000, n = Date.now(), nxt = Math.ceil((n - 5 * 3600000) / D) * D + 5 * 3600000 + 90000; const tm = setTimeout(() => { tgDaily().catch(() => {}); tgDailyTimer(); }, nxt - n); if (tm.unref) tm.unref(); };
-app.get("/api/me/mail", users.requireUser, (req, res) => { dm.seedOnce(req.uid, lastUpdateText()); const a = dm.unread(req.uid), b = feed.unread(req.uid); res.json({ inbox: a, app: b, unread: a + b }); });
+app.get("/api/me/mail", users.requireUser, (req, res) => { dm.seedOnce(req.uid, lastUpdateText()); const a = dm.unreadDirect(req.uid), b = feed.unread(req.uid); res.json({ inbox: a, app: b, unread: a }); });
 let liveCtCache = { t: 0, n: 0 };
 app.get("/api/stats/live", users.requireUser, (_req, res) => { // how many accounts have Kalshi connected for live trading (the real count)
   if (Date.now() - liveCtCache.t > 60000) liveCtCache = { t: Date.now(), n: users.userList().filter((u) => u.hasKey && !u.banned).length };

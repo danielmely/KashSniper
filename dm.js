@@ -14,6 +14,7 @@ export function send(uid, text, opts = {}) {
 }
 export const list = (uid, n = 30) => (load()[uid] || []).slice(-n).reverse();
 export const unread = (uid) => (load()[uid] || []).filter((m) => !m.read).length;
+export const unreadDirect = (uid) => (load()[uid] || []).filter((m) => !m.read && !m.quiet).length; // direct messages only (not the automatic update notes)
 export function markRead(uid) { const l = load()[uid]; if (!l) return 0; let n = 0; for (const m of l) if (!m.read) { m.read = true; n++; } if (n) save(); return n; }
 export function drop(uid) { const d = load(); if (d[uid]) { delete d[uid]; save(); } }
 export function clearAll() { db = {}; save(); }
