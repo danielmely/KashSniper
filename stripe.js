@@ -13,7 +13,7 @@ async function call(path, body) {
 export async function checkoutUrl({ uid, email, origin }) {
   const j = await call("/checkout/sessions", {
     ui_mode: "hosted_page", mode: "subscription", client_reference_id: uid, customer_email: email,
-    billing_address_collection: "auto", phone_number_collection: { enabled: false }, automatic_tax: { enabled: false }, allow_promotion_codes: false, payment_method_collection: "always", submit_type: "auto", integration_identifier: "hosted_web_0002", origin_context: "web",
+    billing_address_collection: "auto", phone_number_collection: { enabled: false }, allow_promotion_codes: false, payment_method_collection: "always", submit_type: "auto", integration_identifier: "hosted_web_0002", origin_context: "web",
     line_items: [{ quantity: 1, price_data: { currency: "usd", unit_amount: 499, recurring: { interval: "month" }, product_data: { name: "KashCow Live (monthly)" } } }],
     subscription_data: { metadata: { uid } },
     success_url: origin + "/?paid=1", cancel_url: origin + "/",
