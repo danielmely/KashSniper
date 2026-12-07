@@ -864,7 +864,7 @@ function deployNote() {
     for (const u of users.userList()) dm.send(u.uid, text, { from: "Updates", quiet: true });
   } catch (e) { console.error("deploy note:", e.message || e); }
 }
-// One-time check on the connection-warming change: this evening (9 PM ET) the owner gets the order timing before vs after it went live.
+// One-time check on the connection-warming change: this Friday night (9 PM ET) the owner gets the order timing before vs after it went live.
 function timingCheck() {
   try {
     const D = process.env.DATA_DIR || "./data", f = path.join(D, "timing-check.json"); let st = {}; try { st = JSON.parse(fs.readFileSync(f, "utf8")); } catch {}
@@ -873,7 +873,9 @@ function timingCheck() {
     const et = (t) => ({ d: new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" }), h: Number(new Date(t).toLocaleString("en-US", { timeZone: "America/New_York", hour: "numeric", hour12: false })) % 24 });
     const tick = () => {
       try {
-        const n = et(Date.now()), sp = et(st.split); if (!(n.d > sp.d || (n.d === sp.d && sp.h < 21 && n.h >= 21))) return;
+        const n = et(Date.now()), sp = et(st.split); let target = null; // the first Friday (9 PM ET) on or after the change
+        for (let i = 0; i < 8 && !target; i++) { const t = st.split + i * 86400000, dow = new Date(t).toLocaleDateString("en-US", { timeZone: "America/New_York", weekday: "short" }); if (dow === "Fri" && (i > 0 || sp.h < 21)) target = et(t).d; }
+        if (!target || !(n.d > target || (n.d === target && n.h >= 21))) return;
         const rows = []; try { for (const line of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (line) try { rows.push(JSON.parse(line)); } catch {} } } catch {}
         const ok = rows.filter((r) => Number.isFinite(r.orderMs) && r.t), wk = st.split - 7 * 86400000;
         const med = (a) => { if (!a.length) return null; const b = [...a].sort((x, y) => x - y), m = b.length >> 1; return b.length % 2 ? b[m] : (b[m - 1] + b[m]) / 2; };
