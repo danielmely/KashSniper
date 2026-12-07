@@ -256,7 +256,7 @@ export async function deepRun(days, perDay = 12) {
 }
 
 // ---- Deeper history for other coins (ETH, SOL), kept apart from Bitcoin so the tester can replay any of them ----
-export const COINS = { BTC: { series: "KXBTC15M", product: "BTC-USD", label: "Bitcoin" }, ETH: { series: "KXETH15M", product: "ETH-USD", label: "Ethereum" }, SOL: { series: "KXSOL15M", product: "SOL-USD", label: "Solana" }, XRP: { series: "KXXRP15M", product: "XRP-USD", label: "XRP" }, DOGE: { series: "KXDOGE15M", product: "DOGE-USD", label: "Dogecoin" } };
+export const COINS = { BTC: { series: "KXBTC15M", product: "BTC-USD", label: "Bitcoin" }, ETH: { series: "KXETH15M", product: "ETH-USD", label: "Ethereum" }, SOL: { series: "KXSOL15M", product: "SOL-USD", label: "Solana" }, XRP: { series: "KXXRP15M", product: "XRP-USD", label: "XRP" }, DOGE: { series: "KXDOGE15M", product: "DOGE-USD", label: "Dogecoin" }, BNB: { series: "KXBNB15M", product: "BNB-USD", label: "BNB" }, HYPE: { series: "KXHYPE15M", product: "HYPE-USD", label: "Hyperliquid" }, NEAR: { series: "KXNEAR15M", product: "NEAR-USD", label: "NEAR" } };
 export const coinOk = (c) => Object.prototype.hasOwnProperty.call(COINS, c);
 const xs = {};
 const XS = (a) => xs[a] || (xs[a] = { samples: [], deep: { status: "idle", days: 0, phase: "", done: 0, total: 0, added: 0, started: 0, finished: 0, error: null } });
