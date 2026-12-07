@@ -945,14 +945,16 @@ async function tgDaily() {
   }
 }
 const tgDailyTimer = () => { const D = 86400000, n = Date.now(), nxt = Math.ceil((n - 5 * 3600000) / D) * D + 5 * 3600000 + 90000; const tm = setTimeout(() => { tgDaily().catch(() => {}); tgDailyTimer(); }, nxt - n); if (tm.unref) tm.unref(); };
-app.get("/api/me/mail", users.requireUser, (req, res) => { dm.seedOnce(req.uid, lastUpdateText()); const a = dm.unreadDirect(req.uid), b = feed.unread(req.uid); res.json({ inbox: a, app: b, unread: a }); });
+app.get("/api/me/mail", users.requireUser, (req, res) => { dm.seedOnce(req.uid, lastUpdateText()); const a = dm.unreadDirect(req.uid), b = feed.unread(req.uid) + dm.unreadQuiet(req.uid); res.json({ inbox: a, app: b, unread: a }); });
 let liveCtCache = { t: 0, n: 0 };
 app.get("/api/stats/live", users.requireUser, (_req, res) => { // how many accounts have Kalshi connected for live trading (the real count)
   if (Date.now() - liveCtCache.t > 60000) liveCtCache = { t: Date.now(), n: users.userList().filter((u) => u.hasKey && !u.banned).length };
   res.json({ n: liveCtCache.n });
 });
-app.get("/api/me/feed", users.requireUser, (req, res) => res.json({ unread: feed.unread(req.uid), msgs: feed.list(req.uid, 100) }));
-app.post("/api/me/feed/read", users.requireUser, (req, res) => res.json({ ok: true, marked: feed.markRead(req.uid) }));
+app.get("/api/me/feed", users.requireUser, (req, res) => { dm.seedOnce(req.uid, lastUpdateText()); // the App tab holds the app's own notices: trades and results, plus every update note
+  const upd = dm.listQuiet(req.uid, 100).map((m) => ({ id: "u" + m.id, t: m.t, kind: "update", text: m.text, read: !!m.read }));
+  res.json({ unread: feed.unread(req.uid) + dm.unreadQuiet(req.uid), msgs: [...feed.list(req.uid, 100), ...upd].sort((x, y) => y.t - x.t).slice(0, 150) }); });
+app.post("/api/me/feed/read", users.requireUser, (req, res) => res.json({ ok: true, marked: feed.markRead(req.uid) + dm.markReadQuiet(req.uid) }));
 // Daily Summary: today / last 7 days / last 30 days (US Eastern days, the same as the P/L tiles) for the signed-in user's bots, paper and live.
 async function summaryData(req) { // paper (pretend money) and live (real money) are always kept apart
   const D = 86400000, now = Date.now(), start = Math.floor((now - 5 * 3600000) / D) * D + 5 * 3600000, tz = 300;
@@ -971,8 +973,8 @@ app.get("/api/me/summary.pdf", users.requireUser, wrap(async (req, res) => {
   res.setHeader("Content-Type", "application/pdf"); res.setHeader("Content-Disposition", `attachment; filename="kashcow-summary-${s.date}.pdf"`);
   buildPdf(res, { name: me.nick || me.email || "KashCow", date: s.date, periods: s.periods, today: s.today, daily: s.daily, tz: s.tz });
 }));
-app.get("/api/me/inbox", users.requireUser, (req, res) => (dm.seedOnce(req.uid, lastUpdateText()), res.json({ unread: dm.unread(req.uid), msgs: dm.list(req.uid, 30) })));
-app.post("/api/me/inbox/read", users.requireUser, (req, res) => res.json({ ok: true, marked: dm.markRead(req.uid) }));
+app.get("/api/me/inbox", users.requireUser, (req, res) => (dm.seedOnce(req.uid, lastUpdateText()), res.json({ unread: dm.unreadDirect(req.uid), msgs: dm.listDirect(req.uid, 30) })));
+app.post("/api/me/inbox/read", users.requireUser, (req, res) => res.json({ ok: true, marked: dm.markReadDirect(req.uid) }));
 app.post("/api/admin/nick", users.requireOwner, (req, res) => { const b = req.body || {}; if (!users.setNick(String(b.uid || ""), b.nick)) return res.status(404).json({ error: "No such user." }); res.json({ ok: true }); });
 app.get("/api/me/balance", users.requireUser, wrap(async (req, res) => { // live balance + settled P&L for the menu; $0 until a Kalshi key is connected
   if (!users.hasKalshiKey(req.uid)) return res.json({ connected: false, botId: null, balance: 0, owner: users.isOwner(req.uid), live: false, paper: paperRunning(req.uid) });

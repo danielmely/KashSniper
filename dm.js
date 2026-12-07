@@ -15,6 +15,11 @@ export function send(uid, text, opts = {}) {
 export const list = (uid, n = 30) => (load()[uid] || []).slice(-n).reverse();
 export const unread = (uid) => (load()[uid] || []).filter((m) => !m.read).length;
 export const unreadDirect = (uid) => (load()[uid] || []).filter((m) => !m.read && !m.quiet).length; // direct messages only (not the automatic update notes)
+export const listDirect = (uid, n = 30) => (load()[uid] || []).filter((m) => !m.quiet).slice(-n).reverse(); // real messages and replies only
+export const listQuiet = (uid, n = 100) => (load()[uid] || []).filter((m) => m.quiet).slice(-n).reverse(); // automatic update notes and system notices (shown under App)
+export const unreadQuiet = (uid) => (load()[uid] || []).filter((m) => !m.read && m.quiet).length;
+function markWhere(uid, quiet) { const l = load()[uid]; if (!l) return 0; let n = 0; for (const m of l) if (!m.read && !!m.quiet === quiet) { m.read = true; n++; } if (n) save(); return n; }
+export const markReadDirect = (uid) => markWhere(uid, false), markReadQuiet = (uid) => markWhere(uid, true);
 export function markRead(uid) { const l = load()[uid]; if (!l) return 0; let n = 0; for (const m of l) if (!m.read) { m.read = true; n++; } if (n) save(); return n; }
 export function drop(uid) { const d = load(); if (d[uid]) { delete d[uid]; save(); } }
 export function clearAll() { db = {}; save(); }
