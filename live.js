@@ -4,7 +4,7 @@
 import fs from "fs";
 import { randomUUID } from "crypto";
 import path from "path";
-export const HARD = { perBetCap: 25, dailyLossLimit: 100, maxOpen: 100 }; // ceilings no setting can exceed
+export const HARD = { perBetCap: 1e9, dailyLossLimit: 1e9, maxOpen: 1e9 }; // no practical ceiling
 const FILE = () => path.join(process.env.DATA_DIR || "./data", "live.json");
 const dayKey = (now) => new Date(now - 5 * 3600 * 1000).toISOString().slice(0, 10); // US Eastern (standard time) calendar day
 const fresh = () => ({ v: 1, armed: false, botId: null, botIds: [], perBetCap: 2, dailyLossLimit: 5, maxOpen: 10, day: null, orders: [], events: [] });
@@ -141,7 +141,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
       let cap = S.perBetCap * 100;
       if (e.capUsd > 0) cap = Math.min(e.capUsd * 100, HARD.perBetCap * 100); // copy trading: a fixed dollar amount, never above the platform per-bet ceiling
       else if (e.capPct > 0) cap = Math.min(snap.balance * e.capPct / 100, HARD.perBetCap * 100); // or a percentage of the balance
-      else if (S.sizing === "martingale" || S.sizing === "kelly") {
+      else if (false) { // Martingale and Kelly removed
         const rc = recordOf(botId);
         if (S.sizing === "martingale") cap = Math.min(cap * Math.pow(clamp(S.mgMult, 1.1, 5, 2), Math.min(rc.streak, Math.round(clamp(S.mgMax, 1, 10, 4)))), HARD.perBetCap * 100); // bigger after each loss in a row, never above the platform ceiling
         else { const unit = limit / 100, pw = (rc.w + unit * 30) / (rc.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return { skipped: "Kelly sees no edge" }; cap = Math.min(cap, snap.balance * Math.min(1, f * clamp(S.kFrac, 0.05, 1, 0.25))); } // Kelly never goes above your per-bet cap
@@ -221,7 +221,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
       const list = Array.isArray(c.botIds) ? c.botIds : c.botId ? [c.botId] : [];
       S.botIds = [...new Set(list.map(String).filter(Boolean))].slice(0, MAX_BOTS); S.botId = S.botIds[0] || null;
     }
-    if (c.sizing !== undefined) S.sizing = c.sizing === "martingale" || c.sizing === "kelly" ? c.sizing : "";
+    S.sizing = ""; // Martingale and Kelly removed: always normal sizing
     if (c.mgMult !== undefined) S.mgMult = clamp(c.mgMult, 1.1, 5, 2); if (c.mgMax !== undefined) S.mgMax = Math.round(clamp(c.mgMax, 1, 10, 4)); if (c.kFrac !== undefined) S.kFrac = clamp(c.kFrac, 0.05, 1, 0.25);
     if (c.perBetCap !== undefined) S.perBetCap = clamp(c.perBetCap, 1, HARD.perBetCap, S.perBetCap);
     if (c.dailyLossLimit !== undefined) S.dailyLossLimit = clamp(c.dailyLossLimit, 1, HARD.dailyLossLimit, S.dailyLossLimit);
