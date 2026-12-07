@@ -518,6 +518,24 @@ app.get("/api/backtest", (req, res) => {
   const needs = (Array.isArray(o.kinds) ? o.kinds : []).some((k) => EXTRA_KINDS.includes(k)), have = needs ? samples.filter((x) => x.v).length : 0;
   res.json({ ...r, deep: d, kindInfo: KINDS, ...(needs && have < 200 ? { warn: `Volume and level data has not been built for ${hist.COINS[coin].label} yet, so these bet types place no bets. The owner builds it from the Strategy sweep page (Build volume & levels data).` } : {}) });
 });
+// Commodities mode (admin only): live Kalshi commodity markets, 15-minute and hourly.
+const COMM = [["BRENT","Brent Oil","🛢️"],["WTI","WTI Oil","🛢️"],["NATGAS","Natural Gas","🔥"],["GOLD","Gold","🥇"],["SILVER","Silver","🥈"],["PLATINUM","Platinum","⚪"],["PALLADIUM","Palladium","🔘"],["COPPER","Copper","🟠"],["COFFEE","Coffee","☕"]];
+let commCache = { t: 0, j: null };
+const commCents = (d) => (d == null || d === "" ? null : Math.round(Number(d) * 100));
+async function commLoad() {
+  const get = async (series, n) => { try { return (await getJson(`${BASE}/markets?series_ticker=${series}&status=open&limit=${n}`)).markets || []; } catch { return null; } };
+  const items = await Promise.all(COMM.map(async ([k, name, icon]) => {
+    const [m15, mh] = await Promise.all([get("KX" + k + "15M", 5), ["BRENT","NATGAS","COPPER"].includes(k) ? Promise.resolve([]) : get("KX" + k + "H", 200)]);
+    const m = (m15 || []).sort((a, b) => Date.parse(a.close_time) - Date.parse(b.close_time))[0];
+    let hr = null;
+    if (mh && mh.length) { const t0 = Math.min(...mh.map((x) => Date.parse(x.close_time))); const grp = mh.filter((x) => Date.parse(x.close_time) === t0); const mid = grp.map((x) => ({ x, a: commCents(x.yes_ask_dollars), b: commCents(x.yes_bid_dollars) })).filter((o) => o.a != null && o.b != null && o.a < 100 && o.b > 0).sort((p, q) => Math.abs((p.a + p.b) / 2 - 50) - Math.abs((q.a + q.b) / 2 - 50))[0]; hr = { close: grp[0].close_time, strikes: grp.length, target: mid ? mid.x.floor_strike : null, yesBid: mid ? mid.b : null, yesAsk: mid ? mid.a : null }; }
+    return { key: k, name, icon, open: !!m, ticker: m && m.ticker, target: m && m.floor_strike, yesBid: m ? commCents(m.yes_bid_dollars) : null, yesAsk: m ? commCents(m.yes_ask_dollars) : null, close: m && m.close_time, vol: m ? Number(m.volume_fp || 0) : 0, hourly: hr, err: m15 === null };
+  }));
+  return { now: Date.now(), items };
+}
+app.get("/api/commodities", users.requireOwner, async (_req, res) => {
+  try { if (!commCache.j || Date.now() - commCache.t > 8000) commCache = { t: Date.now(), j: await commLoad() }; res.json(commCache.j); } catch (e) { res.status(502).json({ error: "Could not load commodity markets." }); }
+});
 app.get("/api/admin/extras", users.requireOwner, (_req, res) => res.json(Object.fromEntries(Object.keys(hist.COINS).map((c) => [c, { label: hist.COINS[c].label, markets: hist.samplesFor(c).length, ...extras.info(c) }]))));
 app.post("/api/admin/extras/build", users.requireOwner, (req, res) => { const c = String((req.body || {}).coin || "BTC"); if (!hist.coinOk(c)) return res.status(400).json({ error: "Unknown coin." }); extras.build(c, hist.samplesFor(c)); res.json({ ok: true }); });
 import { POSTS as REDDIT } from "./reddit.js";

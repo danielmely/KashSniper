@@ -182,6 +182,7 @@ main{overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;overscro
 #spBadge[hidden],#adBadge[hidden]{display:none!important}
 </style>
 <style id="modeCss">.mtx{font-family:'Nunito',system-ui,sans-serif;font-weight:900;font-size:clamp(17px,5.2vw,23px);letter-spacing:.06em;line-height:1;color:var(--g);margin-left:8px;white-space:nowrap}body.m-comm .mtx{color:#0a84ff;font-size:clamp(14px,4.4vw,20px);letter-spacing:.04em}.mtx[hidden]{display:none!important}.top h1.logo.modeb{cursor:pointer;-webkit-tap-highlight-color:transparent;user-select:none;-webkit-user-select:none}.top h1.logo.modeb:active{opacity:.7}.mmode{text-align:center;font-family:'Nunito',system-ui,sans-serif;font-weight:900;letter-spacing:.12em;font-size:13px;color:#0a84ff;padding:2px 0 8px}body.m-comm #drawer .drawer{border-left:3px solid #0a84ff}</style>
+<style id="commCss">body.m-comm #obBox,body.m-comm #gdl,body.m-comm #updH{display:none!important}body.m-comm #home{display:none!important}body:not(.m-comm) #cHome{display:none!important}#cHome{padding:0 16px 24px}#cHome .ch{display:flex;justify-content:space-between;align-items:baseline;margin:4px 2px 10px}#cHome .ch b{font-size:17px;color:#0a84ff}#cHome .cc{border:1px solid var(--bd);background:var(--card);border-radius:16px;padding:12px 14px;margin:0 0 10px}#cHome .cc .r1{display:flex;justify-content:space-between;align-items:center;gap:8px}#cHome .cc .nm{font-weight:800;font-size:17px}#cHome .cc .px{font-variant-numeric:tabular-nums;font-weight:800;font-size:17px;color:#0a84ff}#cHome .cc .r2{display:flex;justify-content:space-between;gap:8px;margin-top:4px;font-size:13px;color:var(--mut)}#cHome .cc .hr{margin-top:8px;padding-top:8px;border-top:1px solid var(--bd)}#cHome .cc.off{opacity:.55}</style>
 </head><body><div id="splash" aria-hidden="true"><div class="spw"><img class="spg" src="/logo.png?v=2" alt=""><img class="spc" id="spc" src="/logo.png?v=2" alt=""></div><div id="spp">0%</div></div>
 <script>
 // Startup preloader: the logo fills with green as the things the app needs are really ready. Fetches started here are reused by the app (pfetch) so nothing is requested twice.
@@ -218,6 +219,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 <button class="bigc cus" onclick="openCustom()"><span class="bi" aria-hidden="true">🤖</span><b class="bt">Custom</b><span class="bd">Pick a coin, build your own strategy and test it on past data. Save it as a bot.</span><span class="bs" id="hubC">Build your own and test it on past data</span><span class="bgo" aria-hidden="true">Open ›</span></button>
 <button class="bigc rep" onclick="openReports()"><span class="bi" aria-hidden="true">📈</span><b class="bt">Reports</b><span class="bd">Totals and every trade from the preset bots, for any dates.</span><span class="bs" id="hubR">Totals, daily results and all trades</span><span class="bgo" aria-hidden="true">Open ›</span></button>
 </section>
+<section id="cHome" aria-label="Commodities"><div class="ch"><b>Commodity markets</b><span class="small" id="cAge"></span></div><div id="cList"><div class="small">Loading…</div></div><div class="small" style="margin:6px 2px 0">Live prices on Kalshi (cost of Yes). Bots, history and strategy testing for commodities are coming next.</div></section>
 <div id="legacy" hidden><div class="card"><div class="lab"><span class="q">Time left</span><span class="hint">"Live" follows the clock above</span></div>
 <div class="grid4" id="tchips"></div><div class="hint" id="ovnote" style="margin-top:8px"></div></div>
 <div id="out"></div>
@@ -1375,6 +1377,15 @@ function liveCt(){const e=$('liveCt');if(!e)return;fetch('/api/stats/live',{head
 function openMenu(){balPoll();liveCt();$('drawer').classList.add('on');document.body.style.overflow='hidden'}
 /* ---- App modes (admin only): Crypto / Commodities, each with its own side menu ---- */
 let MODE='crypto',MODEOWN=false;const MENUS={};const MODE_INJ=['adMi','spMi','swMi','rdMi','cpMi'];
+let cT=null;
+function fmtT(c,f){const n=Number(c);return n.toLocaleString(undefined,{maximumFractionDigits:n<10?4:2})}
+async function commLoad(){if(MODE!=='comm'||document.hidden)return;try{const r=await fetch('/api/commodities',{headers:authHdr()});if(!r.ok)return;const j=await r.json();const now=Date.now();
+ const left=c=>{const t=Math.max(0,Math.floor((Date.parse(c)-now)/1000));return Math.floor(t/60)+':'+String(t%60).padStart(2,'0')};
+ const hm=c=>new Date(c).toLocaleTimeString([],{hour:'numeric',minute:'2-digit'});
+ const x=(j.items||[]).map(m=>{const h=m.hourly;const hl=h?`<div class="r2 hr"><span>Hourly · closes ${hm(h.close)}${h.target!=null?' · near $'+fmtT(h.target):''}</span><span>${h.yesBid!=null?h.yesBid+'¢ / '+h.yesAsk+'¢':h.strikes+' strikes'}</span></div>`:'';
+  return m.open?`<div class="cc"><div class="r1"><span class="nm">${m.icon} ${esc(m.name)}</span><span class="px">${m.yesBid??'–'}¢ / ${m.yesAsk??'–'}¢</span></div><div class="r2"><span>Up in next 15 min? · ${left(m.close)} left</span><span>target $${fmtT(m.target)}</span></div>${hl}</div>`:`<div class="cc off"><div class="r1"><span class="nm">${m.icon} ${esc(m.name)}</span><span class="small">${m.err?'Unavailable':'Market closed'}</span></div>${hl}</div>`}).join('');
+ setIf('cList',x||'<div class="small">No markets right now.</div>');const a=$('cAge');if(a)a.textContent='Updated '+new Date().toLocaleTimeString([],{hour:'numeric',minute:'2-digit',second:'2-digit'})}catch(e){}}
+function commPoll(on){clearInterval(cT);cT=null;if(on){commLoad();cT=setInterval(commLoad,5000)}}
 function modeGet(){try{return localStorage.getItem('kc_mode')==='comm'?'comm':'crypto'}catch(e){return'crypto'}}
 function modeApply(m,anim){const nav=document.querySelector('#drawer .drawer');if(!nav)return;const cur=MODE;
  if(cur!==m){const f=MENUS[cur]=document.createDocumentFragment();while(nav.firstChild)f.appendChild(nav.firstChild);
@@ -1383,7 +1394,7 @@ function modeApply(m,anim){const nav=document.querySelector('#drawer .drawer');i
    if(m==='comm'){const t=document.createElement('div');t.className='mmode';t.textContent='COMMODITIES';c.insertBefore(t,c.firstChild)}
    MENUS[m]=c}
   nav.appendChild(MENUS[m]);MODE=m}
- document.body.classList.toggle('m-comm',m==='comm');const tx=$('modeTx');if(tx){tx.textContent=m==='comm'?'COMMODITIES':'CRYPTO'}
+ document.body.classList.toggle('m-comm',m==='comm');commPoll(m==='comm');const tx=$('modeTx');if(tx){tx.textContent=m==='comm'?'COMMODITIES':'CRYPTO'}
  if(cur!==m){try{adMenu(!!(balJ&&balJ.owner))}catch(e){}}}
 function modeUi(on){MODEOWN=!!on;const h=document.querySelector('.top h1.logo'),tx=$('modeTx');if(!h||!tx)return;
  h.classList.toggle('modeb',MODEOWN);tx.hidden=!MODEOWN;
