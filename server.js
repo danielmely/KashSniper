@@ -88,7 +88,7 @@ async function seedTrace() {
   } catch {}
 }
 // Fast refresh (3s) of just the open 15-minute Bitcoin markets, so the live panel prices stay fresh.
-const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "NEAR"]; // coins besides Bitcoin
+const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "NEAR", "GOLD", "SILVER"]; // coins besides Bitcoin
 const pastC = Object.fromEntries(ALT.map((a) => [a, []]));
 async function pastLoop() {
   for (;;) {
@@ -103,7 +103,7 @@ async function pastLoop() {
     for (const a of ALT) { // the same recent-results strip for the other coins
       try {
         const u = new URL(BASE + "/markets");
-        u.searchParams.set("series_ticker", "KXXXX15M".replace("XXX", a)); u.searchParams.set("status", "settled"); u.searchParams.set("limit", "8");
+        u.searchParams.set("series_ticker", "KX" + a + "15M"); u.searchParams.set("status", "settled"); u.searchParams.set("limit", "8");
         u.searchParams.set("min_close_ts", String(Math.floor(Date.now() / 1000) - 3 * 3600));
         const j = await getJson(u.toString());
         const rows = (j.markets || []).filter((m) => m.result === "yes" || m.result === "no").map((m) => ({ ticker: m.ticker, close: Date.parse(m.close_time), result: m.result })).sort((x, y) => x.close - y.close);
@@ -134,7 +134,7 @@ async function crypto15Loop() {
   }
 }
 // ---- Charts page: the three live Kalshi crypto 15-minute markets (Bitcoin, Ethereum, Solana) ----
-const CHART_COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", NEAR: "NEAR" };
+const CHART_COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", NEAR: "NEAR", GOLD: "Gold", SILVER: "Silver" };
 function chartData(coin, { trace = true, since = 65 * 60000 } = {}) {
   const now = Date.now();
   if (coin === "BTC") {
@@ -338,7 +338,7 @@ export function _startFeed() { return startFeed(); }
 function startFeed() {
   let ws;
   try { ws = new WS(process.env.COINBASE_WS_URL || "wss://ws-feed.exchange.coinbase.com"); } catch (e) { feedErr = String(e.message || e).slice(0, 120); return setTimeout(startFeed, 5000); }
-  ws.on("open", () => { feedErr = null; feedLast = Date.now(); ws.send(JSON.stringify({ type: "subscribe", product_ids: ["BTC-USD", ...Object.values(feedsC).map((f) => f.product)], channels: ["ticker"] })); });
+  ws.on("open", () => { feedErr = null; feedLast = Date.now(); ws.send(JSON.stringify({ type: "subscribe", product_ids: ["BTC-USD", ...Object.values(feedsC).filter((f) => !f.pyth).map((f) => f.product)], channels: ["ticker"] })); });
   ws.on("message", (raw) => {
     feedLast = Date.now();
     try { const d = JSON.parse(String(raw)); const p = Number(d.price); if (d.type === "ticker" && p > 0 && d.product_id && d.product_id !== "BTC-USD") { const f = feedsC[d.product_id.split("-")[0]]; if (f) { f.spot = p; f.ts = Date.now(); kickBots(); } } else if (d.type === "ticker" && p > 0) { feedAlive = true; pushTick(cbTicks, p); biasNow(); kickBots(); if (!brtiFresh()) btc = { ...btc, spot: p, ts: Date.now(), src: "Coinbase" }; } } catch {}
@@ -417,15 +417,27 @@ export function currentBtcMarket(now = Date.now(), markets = live.markets) {
   return m ? { ticker: m.ticker, close: Date.parse(m.close), yesAsk: q.yes, noAsk: q.no, target: m.floor, spot: adjBtc(btc).spot, vol: btc.vol30 || btc.vol } : null;
 }
 // Other coins (ETH, SOL): each has its own spot price, 30-minute volatility and current 15-minute market, for the paper bots that trade them
-const feedsC = Object.fromEntries([["ETH", "ETH-USD", 0.6], ["SOL", "SOL-USD", 0.8], ["XRP", "XRP-USD", 0.9], ["DOGE", "DOGE-USD", 1.0], ["BNB", "BNB-USD", 0.5], ["NEAR", "NEAR-USD", 1.1]].map(([a, p, vol]) => [a, { series: "KX" + a + "15M", product: p, spot: null, vol, ts: 0, mk: null, mkTs: 0 }]));
+const feedsC = Object.fromEntries([["ETH", "ETH-USD", 0.6], ["SOL", "SOL-USD", 0.8], ["XRP", "XRP-USD", 0.9], ["DOGE", "DOGE-USD", 1.0], ["BNB", "BNB-USD", 0.5], ["NEAR", "NEAR-USD", 1.1], ["GOLD", "Metal.XAU/USD", 0.15], ["SILVER", "Metal.XAG/USD", 0.35]].map(([a, p, vol]) => [a, { series: "KX" + a + "15M", pyth: /^Metal\./.test(p), product: p, spot: null, vol, ts: 0, mk: null, mkTs: 0 }]));
 const traceC = Object.fromEntries(ALT.map((a) => [a, []]));
+// Gold and silver prices come from Pyth (the source Kalshi settles on): live price from Hermes, recent minutes from Benchmarks.
+const pythIds = {};
+async function pythSpot(f) {
+  if (!pythIds[f.product]) { const j = await getJson("https://hermes.pyth.network/v2/price_feeds?query=" + encodeURIComponent(f.product.split(".")[1].split("/")[0]) + "&asset_type=metal"); const m = (Array.isArray(j) ? j : []).find((x) => x.attributes && x.attributes.symbol === f.product); if (m) pythIds[f.product] = m.id; }
+  const id = pythIds[f.product]; if (!id) return 0;
+  const j = await getJson("https://hermes.pyth.network/v2/updates/price/latest?parsed=true&ids[]=" + id), p = j && j.parsed && j.parsed[0] && j.parsed[0].price;
+  return p ? Number(p.price) * Math.pow(10, Number(p.expo)) : 0;
+}
+async function pythCloses(symbol) {
+  const to = Math.floor(Date.now() / 1000), j = await getJson("https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=" + encodeURIComponent(symbol) + "&resolution=1&from=" + (to - 7200) + "&to=" + to);
+  return j && j.s === "ok" ? j.c.filter((x) => x > 0) : [];
+}
 async function coinLoop(a) {
   const f = feedsC[a]; let lastVol = 0, lastMk = 0;
   for (;;) {
-    try { let s = 0; if (Date.now() - f.ts > 3000) { try { s = Number((await getJson("https://api.exchange.coinbase.com/products/" + f.product + "/ticker")).price); } catch {} if (!(s > 0)) s = Number((await getJson("https://api.coinbase.com/v2/prices/" + f.product + "/spot")).data.amount); if (s > 0) { f.spot = s; f.ts = Date.now(); } } if (f.spot > 0 && Date.now() - f.ts < 15000) { const tr = traceC[a], now0 = Date.now(); if (!tr.length || now0 - tr[tr.length - 1].t >= 900) tr.push({ t: now0, spot: f.spot, yes: f.mk ? f.mk.yesAsk : null }); if (tr.length > 4000) tr.splice(0, tr.length - 4000); } } catch {} // spot normally arrives over the WebSocket; REST is only the fallback
+    try { let s = 0; if (Date.now() - f.ts > 3000) { if (f.pyth) s = await pythSpot(f); else { try { s = Number((await getJson("https://api.exchange.coinbase.com/products/" + f.product + "/ticker")).price); } catch {} if (!(s > 0)) s = Number((await getJson("https://api.coinbase.com/v2/prices/" + f.product + "/spot")).data.amount); } if (s > 0) { f.spot = s; f.ts = Date.now(); } } if (f.spot > 0 && Date.now() - f.ts < 15000) { const tr = traceC[a], now0 = Date.now(); if (!tr.length || now0 - tr[tr.length - 1].t >= 900) tr.push({ t: now0, spot: f.spot, yes: f.mk ? f.mk.yesAsk : null }); if (tr.length > 4000) tr.splice(0, tr.length - 4000); } } catch {} // spot normally arrives over the WebSocket; REST is only the fallback
     if (Date.now() - lastVol > 60000) {
       try {
-        const c = (await getJson("https://api.exchange.coinbase.com/products/" + f.product + "/candles?granularity=60")).map((x) => x[4]).reverse();
+        const c = f.pyth ? await pythCloses(f.product) : (await getJson("https://api.exchange.coinbase.com/products/" + f.product + "/candles?granularity=60")).map((x) => x[4]).reverse();
         const r = []; for (let i = 1; i < c.length; i++) r.push(Math.log(c[i] / c[i - 1]));
         const r30 = r.slice(-30), m = r30.reduce((p, x) => p + x, 0) / r30.length, vv = Math.sqrt(r30.reduce((p, x) => p + (x - m) ** 2, 0) / (r30.length - 1)) * Math.sqrt(60 * 24 * 365);
         if (vv > 0.05 && vv < 5) { f.vol = vv; lastVol = Date.now(); }

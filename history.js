@@ -54,8 +54,20 @@ export function buildPath(candles, closeSec) {
 }
 
 // Bitcoin 1-minute closes from Coinbase (public), used to measure how far BTC was from the target.
+// Gold and silver: Kalshi settles them on Pyth's 1-minute candles, so history comes from Pyth's public Benchmarks service (TradingView-style endpoint).
+export async function fetchPythMinutes(fromSec, toSec, symbol) {
+  const map = new Map(), step = 720 * 60;
+  for (let a = Math.floor(fromSec / 60) * 60; a < toSec; a += step) {
+    const b = Math.min(a + step, Math.ceil(toSec / 60) * 60);
+    const u = "https://benchmarks.pyth.network/v1/shims/tradingview/history?symbol=" + encodeURIComponent(symbol) + "&resolution=1&from=" + a + "&to=" + b;
+    try { const j = await feeds.getJson(u); if (j && j.s === "ok" && Array.isArray(j.t)) j.t.forEach((t, i) => { if (j.c[i] > 0) map.set(Number(t), Number(j.c[i])); }); } catch (e) { state.warn = "Metals history: " + String(e.message || e).slice(0, 120); }
+    await sleep(120);
+  }
+  return map;
+}
 export async function fetchBtcMinutes(fromSec, toSec, product = "BTC-USD") {
   const map = new Map(); // candle start (sec) -> close
+  if (/^Metal\./.test(product)) return fetchPythMinutes(fromSec, toSec, product);
   for (let a = Math.floor(fromSec / 60) * 60; a < toSec; a += 290 * 60) {
     const b = Math.min(a + 290 * 60, Math.ceil(toSec / 60) * 60);
     const u = "https://api.exchange.coinbase.com/products/" + product + "/candles?granularity=60&start=" + new Date(a * 1000).toISOString() + "&end=" + new Date(b * 1000).toISOString();
@@ -256,7 +268,7 @@ export async function deepRun(days, perDay = 12) {
 }
 
 // ---- Deeper history for other coins (ETH, SOL), kept apart from Bitcoin so the tester can replay any of them ----
-export const COINS = { BTC: { series: "KXBTC15M", product: "BTC-USD", label: "Bitcoin" }, ETH: { series: "KXETH15M", product: "ETH-USD", label: "Ethereum" }, SOL: { series: "KXSOL15M", product: "SOL-USD", label: "Solana" }, XRP: { series: "KXXRP15M", product: "XRP-USD", label: "XRP" }, DOGE: { series: "KXDOGE15M", product: "DOGE-USD", label: "Dogecoin" }, BNB: { series: "KXBNB15M", product: "BNB-USD", label: "BNB" }, NEAR: { series: "KXNEAR15M", product: "NEAR-USD", label: "NEAR" } };
+export const COINS = { BTC: { series: "KXBTC15M", product: "BTC-USD", label: "Bitcoin" }, ETH: { series: "KXETH15M", product: "ETH-USD", label: "Ethereum" }, SOL: { series: "KXSOL15M", product: "SOL-USD", label: "Solana" }, XRP: { series: "KXXRP15M", product: "XRP-USD", label: "XRP" }, DOGE: { series: "KXDOGE15M", product: "DOGE-USD", label: "Dogecoin" }, BNB: { series: "KXBNB15M", product: "BNB-USD", label: "BNB" }, NEAR: { series: "KXNEAR15M", product: "NEAR-USD", label: "NEAR" }, GOLD: { series: "KXGOLD15M", product: "Metal.XAU/USD", src: "pyth", label: "Gold" }, SILVER: { series: "KXSILVER15M", product: "Metal.XAG/USD", src: "pyth", label: "Silver" } };
 export const coinOk = (c) => Object.prototype.hasOwnProperty.call(COINS, c);
 const xs = {};
 const XS = (a) => xs[a] || (xs[a] = { samples: [], deep: { status: "idle", days: 0, phase: "", done: 0, total: 0, added: 0, started: 0, finished: 0, error: null } });
