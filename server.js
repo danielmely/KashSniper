@@ -1182,7 +1182,7 @@ const cleanName = (n) => String(n ?? "").replace(/[\u0000-\u001f<>]/g, "").trim(
 const testSummary = (t) => { try { const r = backtest(samplesWith(hist.coinOk(t.coin) ? t.coin : "BTC"), t); return r.trades ? { days: r.days, span: Math.round(r.coverage.spanDays), trades: r.trades, win: Math.round(r.winRate * 1000) / 10, ret: Math.round(r.ret * 1000) / 10, drop: Math.round(r.maxDrawdown * 1000) / 10 } : null; } catch { return null; } };
 const mySaved = (req, res, next) => { const uid = users.optUid(req); if (!uid) return res.status(401).json({ error: "Sign in needed." }); req.uid = uid; next(); };
 app.post("/api/saved", mySaved, (req, res) => {
-  if (saved.filter((m) => savedOwned(m, req.uid)).length >= 20) return res.status(400).json({ error: "You can keep up to 20 saved bots. Delete one first." });
+  if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
   const t = (req.body && req.body.tester) || {}, cfg = botmod.cleanCfg(t, {});
   if (!cfg.kinds.length) return res.status(400).json({ error: "Pick at least one kind of bet first." });
   const m = { id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName(req.body.name) || "My bot", tester: { ...t, coin: hist.coinOk(t.coin) ? t.coin : "BTC", days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 }, created: Date.now(), uid: req.uid };
@@ -1193,7 +1193,7 @@ app.post("/api/saved", mySaved, (req, res) => {
 app.post("/api/saved/rename", mySaved, (req, res) => { const m = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)), n = cleanName(req.body && req.body.name); if (!m || !n) return res.status(400).json({}); m.name = n; saveSaved(); res.json({ id: m.id, name: m.name }); });
 app.post("/api/saved/duplicate", mySaved, (req, res) => {
   const m0 = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (!m0) return res.status(404).json({});
-  if (saved.filter((m) => savedOwned(m, req.uid)).length >= 20) return res.status(400).json({ error: "You can keep up to 20 saved bots. Delete one first." });
+  if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
   const m = { ...JSON.parse(JSON.stringify(m0)), id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName("Copy of " + m0.name) || "Copy", created: Date.now(), uid: req.uid };
   saved.push(m); saveSaved(); mkSaved(m); res.json({ id: m.id, name: m.name });
 });
