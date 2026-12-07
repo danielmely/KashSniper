@@ -38,7 +38,7 @@ export const BUCKETS = [[0, 70, "70¢ or less"], [71, 80, "71–80¢"], [81, 85,
 export const bucketOf = (c) => BUCKETS.findIndex(([a, b]) => c >= a && c <= b);
 export const hourET = (ms) => Math.floor((((ms - 5 * 3600000) % 86400000) + 86400000) % 86400000 / 3600000); // 0-23, US Eastern standard time like the rest of the app
 export const coinOfTicker = (tk) => /^KXETH/.test(tk) ? "ETH" : /^KXSOL/.test(tk) ? "SOL" : /^KXXRP/.test(tk) ? "XRP" : /^KXDOGE/.test(tk) ? "DOGE" : /^KXBTC/.test(tk) ? "BTC" : "";
-export function createLive({ api, tell = () => {}, getKeySet, botTickers = null, ledger = () => {}, guard = { check: () => null }, entitled = () => true, newsBlocked = () => null, state = loadLive(), persist = (s) => { try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify(s)); } catch {} }, now = () => Date.now() }) {
+export function createLive({ api, ping = null, tell = () => {}, getKeySet, botTickers = null, ledger = () => {}, guard = { check: () => null }, entitled = () => true, newsBlocked = () => null, state = loadLive(), persist = (s) => { try { fs.mkdirSync(path.dirname(FILE()), { recursive: true }); fs.writeFileSync(FILE(), JSON.stringify(s)); } catch {} }, now = () => Date.now() }) {
   const S = state;
   if (!Array.isArray(S.botIds)) S.botIds = S.botId ? [S.botId] : []; // older saved state followed a single bot
   const MAX_BOTS = 10;
@@ -88,7 +88,8 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
   let acct = null; const ACCT_MAX_AGE = 15000;
   const shardOf = (raw) => { const br = raw && Array.isArray(raw.balance_breakdown) ? raw.balance_breakdown : null; if (!br) return null; const x = br.find((y) => Number(y.exchange_index) === CRYPTO_SHARD); return Math.round(Number((x || {}).balance || 0) * 100); };
   async function acctRefresh() { const snap = await snapshot(); snapCache = { t: now(), snap }; acct = { ...snap, t: now(), shard: shardOf(snap.raw) }; return acct; }
-  async function warm() { if (!S.armed || (acct && now() - acct.t < 4000)) return; try { await acctRefresh(); } catch {} }
+  async function warm() { if (!S.armed) return; if (ping) { try { await ping(); } catch {} } // keeps the connection to the order host open, so the first order after a quiet spell does not pay for a new one
+    if (acct && now() - acct.t < 4000) return; try { await acctRefresh(); } catch {} }
   let edgeCache = null; // {t, v}: per price range from the last 14 days of settled bets; only reads what is already cached, never calls Kalshi
   function recordOf(botId) { // this bot's recent finished bets from the account: losing streak, plus wins and count (for Martingale and Kelly sizing)
     const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; }, mine = new Set((S.orders || []).filter((o) => o.bot === botId && o.filled > 0).map((o) => o.ticker)), cut = now() - 14 * 86400000;
