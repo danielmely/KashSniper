@@ -1171,7 +1171,7 @@ function lvFeed(j){const o=(j.openTrades||[]).filter(x=>x.close>Date.now());wind
  return `<div id="lvFeed" style="margin-top:12px;border-top:1px solid rgba(128,128,128,.25);padding-top:10px"><div class="small" style="display:flex;align-items:center;gap:6px"><span style="width:8px;height:8px;border-radius:50%;background:var(--g);animation:lvp 1.2s infinite"></span>Live feed</div>`+o.map(x=>`<div style="display:flex;justify-content:space-between;gap:8px;align-items:baseline;padding:6px 0"><span style="min-width:0"><b>${esc(lvName(x.ticker))}</b><div class="small">${String(x.side).toUpperCase()} · ${x.filled} contract${x.filled===1?'':'s'}${x.bot?' · '+esc(x.bot):''}</div></span><b class="lvt" data-c="${x.close}" style="font-variant-numeric:tabular-nums;white-space:nowrap">–</b></div>`).join('')+(CFG.lvVal!==false?`<div id="lvVal" style="border-top:1px solid rgba(128,128,128,.25);margin-top:4px;padding-top:8px">@@VAL@@</div>`:'')+`</div>`}
 
 let LVV_HTML='';
-const lvvSk=()=>`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span class="small">Current value</span><b id="lvVT" style="font-variant-numeric:tabular-nums"></b></div><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:2px"><span class="small" id="lvVC"></span><b id="lvVP" style="font-variant-numeric:tabular-nums"></b></div>`;
+const lvvSk=()=>`<div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px"><span class="small">Current value</span><b id="lvVT" style="font-variant-numeric:tabular-nums"></b></div><div style="display:flex;justify-content:space-between;align-items:baseline;gap:8px;margin-top:2px"><span class="small" id="lvVC"></span><b id="lvVP" style="font-variant-numeric:tabular-nums"></b></div><div id="lvCd"></div>`;
 async function lvValLoad(){const el=$('lvVal');if(!el||document.hidden)return;const o=(window.LVO||[]).filter(x=>x.close>Date.now());if(!o.length)return;
  try{const r=await fetch('/api/live/marks?t='+encodeURIComponent([...new Set(o.map(x=>x.ticker))].join(',')),{headers:authHdr()});if(!r.ok)return;const m=await r.json(),el2=$('lvVal');if(!el2)return;
   let val=0,cost=0,miss=false;for(const x of o){const q=m[x.ticker];cost+=x.cost||0;if(!q){miss=true;continue}val+=x.filled*(x.side==='yes'?q.yb:q.nb)}
@@ -1179,6 +1179,16 @@ async function lvValLoad(){const el=$('lvVal');if(!el||document.hidden)return;co
   if(miss&&!val){set('lvVT','–');set('lvVC','Waiting for live prices…');set('lvVP','')}else{const pl=val-cost,d=v=>'$'+(Math.abs(v)/100).toFixed(2);set('lvVT',d(val));set('lvVC','Cost '+d(cost)+' · if sold now');set('lvVP',(pl<0?'\u2212':'+')+d(pl),pl<0?'var(--r)':'var(--g)')}
   LVV_HTML=el2.innerHTML}catch(e){}}
 setInterval(lvValLoad,1000);
+// last three 5-minute candles of each coin that has an open trade, drawn under the cost line
+const lvCdSvg=(c)=>{if(!c.length)return'';const lo=Math.min(...c.map(x=>x.l)),hi=Math.max(...c.map(x=>x.h)),rg=(hi-lo)||1,H=60,y=v=>(4+(hi-v)/rg*(H-8)).toFixed(1);
+ return `<svg viewBox="0 0 120 ${H}" style="width:120px;height:${H}px;flex:none" aria-hidden="true">${c.map((x,i)=>{const up=x.c>=x.o,col=up?'var(--g)':'var(--r)',cx=20+i*40,t=Math.min(+y(x.o),+y(x.c)),b=Math.max(+y(x.o),+y(x.c));return `<line x1="${cx}" x2="${cx}" y1="${y(x.h)}" y2="${y(x.l)}" stroke="${col}" stroke-width="2"/><rect x="${cx-9}" y="${t}" width="18" height="${Math.max(2,b-t).toFixed(1)}" rx="2" fill="${col}"/>`}).join('')}</svg>`};
+const lvCdCache={};
+async function lvCdLoad(){const el=$('lvCd');if(!el||document.hidden)return;const o=(window.LVO||[]).filter(x=>x.close>Date.now()),coins=[...new Set(o.map(x=>{const m=String(x.ticker).match(/^KX([A-Z]+?)(?:15M|D)?-/);return m?m[1]:''}).filter(Boolean))];
+ for(const k of coins){try{const r=await fetch('/api/live/candles?coin='+k,{headers:authHdr()});if(r.ok){const j=await r.json();if(j.c&&j.c.length)lvCdCache[k]=j.c}}catch(e){}}
+ const el2=$('lvCd');if(!el2)return;const hh=coins.filter(k=>lvCdCache[k]).map(k=>{const c=lvCdCache[k],l=c[c.length-1];return `<div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px"><span class="small">Last 3 five-minute candles<br><b style="color:var(--tx)">${esc(LVC[k]||k)}</b> · now ${l.c>=100?l.c.toLocaleString(undefined,{maximumFractionDigits:2}):l.c}</span>${lvCdSvg(c)}</div>`}).join('');
+ if(el2.__h!==hh){el2.innerHTML=hh;el2.__h=hh}const v=$('lvVal');if(v)LVV_HTML=v.innerHTML}
+setInterval(lvCdLoad,10000);setTimeout(lvCdLoad,1500);
+
 function lvvSync(){const s=$('swLvVal');if(s){const on=CFG.lvVal!==false;s.classList.toggle('on',on);s.setAttribute('aria-checked',on)}}
 function lvvTog(){CFG.lvVal=CFG.lvVal===false;saveCfg();lvvSync();try{if($('real')&&$('rBot0'))drawReal('',true)}catch(e){}}
 function lvTick(){document.querySelectorAll('.lvt').forEach(e=>{const s=Math.max(0,Math.round((+e.dataset.c-Date.now())/1000));e.textContent=s>0?Math.floor(s/60)+':'+String(s%60).padStart(2,'0')+' left':'Settling…'})}

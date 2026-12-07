@@ -663,6 +663,15 @@ app.get("/api/live/estimate", users.requireUser, (req, res) => { // combined est
   const today = byDay[et(Date.now())] ? out.find((o) => o.d === et(Date.now())) : null;
   res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt });
 });
+// Last three 5-minute candles of a coin (for the live page), cached for 15 seconds per coin
+const cand5 = new Map();
+app.get("/api/live/candles", users.requireUser, wrap(async (req, res) => {
+  const coin = String(req.query.coin || "").toUpperCase(), prod = coin === "BTC" ? "BTC-USD" : feedsC[coin] && feedsC[coin].product;
+  if (!prod || /^(Metal|Commodities)\./.test(prod)) return res.json({ coin, c: [] });
+  const hit = cand5.get(coin); if (hit && Date.now() - hit.t < 15000) return res.json({ coin, c: hit.c });
+  const rows = await getJson("https://api.exchange.coinbase.com/products/" + prod + "/candles?granularity=300"), c = (Array.isArray(rows) ? rows : []).slice(0, 3).reverse().map((x) => ({ t: x[0], l: x[1], h: x[2], o: x[3], c: x[4] }));
+  cand5.set(coin, { t: Date.now(), c }); res.json({ coin, c });
+}));
 app.get("/api/live/marks", users.requireUser, (req, res) => { // live sell prices (bids) of the markets a user has open, from the real-time Kalshi quote feed
   const out = {}; for (const t of String(req.query.t || "").split(",").filter((x) => /^[A-Z0-9.-]{3,60}$/.test(x)).slice(0, 10)) { qWatch(t); const q = qt[t]; if (q && Date.now() - q.ts < 20000) out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts }; }
   res.json(out);
