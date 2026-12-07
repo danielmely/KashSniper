@@ -88,7 +88,7 @@ async function seedTrace() {
   } catch {}
 }
 // Fast refresh (3s) of just the open 15-minute Bitcoin markets, so the live panel prices stay fresh.
-const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "HYPE", "NEAR"]; // coins besides Bitcoin
+const ALT = ["ETH", "SOL", "XRP", "DOGE", "BNB", "NEAR"]; // coins besides Bitcoin
 const pastC = Object.fromEntries(ALT.map((a) => [a, []]));
 async function pastLoop() {
   for (;;) {
@@ -134,7 +134,7 @@ async function crypto15Loop() {
   }
 }
 // ---- Charts page: the three live Kalshi crypto 15-minute markets (Bitcoin, Ethereum, Solana) ----
-const CHART_COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", HYPE: "Hyperliquid", NEAR: "NEAR" };
+const CHART_COINS = { BTC: "Bitcoin", ETH: "Ethereum", SOL: "Solana", XRP: "XRP", DOGE: "Dogecoin", BNB: "BNB", NEAR: "NEAR" };
 function chartData(coin, { trace = true, since = 65 * 60000 } = {}) {
   const now = Date.now();
   if (coin === "BTC") {
@@ -417,7 +417,7 @@ export function currentBtcMarket(now = Date.now(), markets = live.markets) {
   return m ? { ticker: m.ticker, close: Date.parse(m.close), yesAsk: q.yes, noAsk: q.no, target: m.floor, spot: adjBtc(btc).spot, vol: btc.vol30 || btc.vol } : null;
 }
 // Other coins (ETH, SOL): each has its own spot price, 30-minute volatility and current 15-minute market, for the paper bots that trade them
-const feedsC = Object.fromEntries([["ETH", "ETH-USD", 0.6], ["SOL", "SOL-USD", 0.8], ["XRP", "XRP-USD", 0.9], ["DOGE", "DOGE-USD", 1.0], ["BNB", "BNB-USD", 0.5], ["HYPE", "HYPE-USD", 1.3], ["NEAR", "NEAR-USD", 1.1]].map(([a, p, vol]) => [a, { series: "KX" + a + "15M", product: p, spot: null, vol, ts: 0, mk: null, mkTs: 0 }]));
+const feedsC = Object.fromEntries([["ETH", "ETH-USD", 0.6], ["SOL", "SOL-USD", 0.8], ["XRP", "XRP-USD", 0.9], ["DOGE", "DOGE-USD", 1.0], ["BNB", "BNB-USD", 0.5], ["NEAR", "NEAR-USD", 1.1]].map(([a, p, vol]) => [a, { series: "KX" + a + "15M", product: p, spot: null, vol, ts: 0, mk: null, mkTs: 0 }]));
 const traceC = Object.fromEntries(ALT.map((a) => [a, []]));
 async function coinLoop(a) {
   const f = feedsC[a]; let lastVol = 0, lastMk = 0;
@@ -996,7 +996,7 @@ async function reportFor(req) {
     let rows = []; try { rows = await liveFor(uid).settled(); } catch {}
     const by = {}; for (const o of liveFor(uid).state.orders || []) if (o.filled > 0 && !by[o.ticker]) by[o.ticker] = o; const ent = liveFor(uid).state.ent || {};
     const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
-    const coinOf = (tk) => /^KXETH/.test(tk) ? "ETH" : /^KXSOL/.test(tk) ? "SOL" : /^KXXRP/.test(tk) ? "XRP" : /^KXDOGE/.test(tk) ? "DOGE" : /^KXBNB/.test(tk) ? "BNB" : /^KXHYPE/.test(tk) ? "HYPE" : /^KXNEAR/.test(tk) ? "NEAR" : /^KXBTC/.test(tk) ? "BTC" : "";
+    const coinOf = (tk) => /^KXETH/.test(tk) ? "ETH" : /^KXSOL/.test(tk) ? "SOL" : /^KXXRP/.test(tk) ? "XRP" : /^KXDOGE/.test(tk) ? "DOGE" : /^KXBNB/.test(tk) ? "BNB" : /^KXNEAR/.test(tk) ? "NEAR" : /^KXBTC/.test(tk) ? "BTC" : "";
     const t = rows.filter((r) => num(r.fees_paid_dollars) || num(r.realized_pnl_dollars) || num(r.total_traded_dollars)).map((r) => { const o = by[r.ticker], pnl = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars), cost = num(r.total_traded_dollars); return { t: Date.parse(r.last_updated_ts || r.settled_time) || 0, ticker: r.ticker, side: o ? o.side : "", minute: null, part: 0, contracts: o ? o.filled : (ent[r.ticker] ? ent[r.ticker].n : null), entry: o && o.cost && o.filled ? Math.round(o.cost / o.filled) : (ent[r.ticker] ? ent[r.ticker].c : null), cost, pnl, ret: cost ? pnl / cost : 0, reason: "", result: pnl > 0 ? "won" : "lost", coinX: coinOf(r.ticker) }; });
     sets.push({ id: "live", label: "Live (real money)", coin: "", t });
   }
