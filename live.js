@@ -131,7 +131,7 @@ export function createLive({ api, tell = () => {}, getKeySet, botTickers = null,
     try {
       if (!getKeySet()) return disarm("no Kalshi key"), { skipped: "no key" };
       if (!(e.close > now() + 10000)) return { skipped: "market closing" };
-      { const cn0 = coinOfTicker(e.ticker); if (!cn0) return { skipped: "live trading is not enabled for this coin" }; if (cn0 && Array.isArray(S.skipCoins) && S.skipCoins.includes(cn0)) return { skipped: "coin skipped: " + cn0 };
+      { const cn0 = coinOfTicker(e.ticker); if (!cn0) return { skipped: "live trading is not enabled for this coin" };
         // pause-hours option removed: trading is never paused by the clock
         if (S.needEdge) { const b = bucketOf(Math.round(e.ask)), st = b >= 0 && edgeStats()[b]; // the account's own recent results at this entry price
           if (st && st.n >= 10 && st.pnl < 0) { const k = "edge" + b; if (!S.edgeNote || S.edgeNote.k !== k || now() - S.edgeNote.t > 600000) { S.edgeNote = { k, t: now() }; ev(`Skipped ${BUCKETS[b][2]} entries: they lost $${(-st.pnl).toFixed(2)} over your last ${st.n} trades there.`); } return { skipped: "no edge at " + BUCKETS[b][2] }; } } }
