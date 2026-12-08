@@ -1,0 +1,83 @@
+// Run with: npm test   (also runs on every push through GitHub Actions)
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "fs";
+import os from "os";
+import path from "path";
+import { spawnSync } from "child_process";
+import { fileURLToPath } from "url";
+
+const root = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+process.env.DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "kc-test-"));
+const strat = await import("../strategy.js");
+const bt = await import("../backtest.js");
+
+// ---- price-action bets ----
+const ramp = (n, a, b) => Array.from({ length: n }, (_, i) => a + ((b - a) * i) / (n - 1));
+test("every day-trading kind has a label, defaults, and needs at most 29 minute closes", () => {
+  for (const k of strat.DAY_KINDS) {
+    assert.ok(bt.KINDS[k], k + " missing from KINDS");
+    assert.ok(bt.DEF[k], k + " missing default settings");
+    assert.ok(strat.dayLen(k, bt.DEF[k]) <= 29, k + " needs too many closes");
+  }
+});
+test("extreme settings are clamped so the history is always long enough", () => {
+  const n = bt.normalize({ kind: "streak", kp: { streak: { step: 5, n: 8, big: 5 }, macross: { fast: 12, slow: 24 }, struct: { step: 5, n: 8 }, retest: { n: 22 } } });
+  for (const k of ["streak", "macross", "struct", "retest"]) assert.ok(strat.dayLen(k, n.kp[k]) <= 29, k);
+});
+test("signals fire on the pattern they are named for", () => {
+  const up = ramp(30, 100, 130), dn = ramp(30, 130, 100);
+  assert.equal(strat.dirOf("struct", up, { ...bt.DEF.struct, step: 3, n: 3 }), "up");
+  assert.equal(strat.dirOf("struct", dn, { ...bt.DEF.struct, step: 3, n: 3 }), "down");
+  assert.equal(strat.dirOf("streak", up, { ...bt.DEF.streak, mode: 0 }), "up");
+  assert.equal(strat.dirOf("streak", up, { ...bt.DEF.streak, mode: 1 }), "down");
+  const flat = Array(30).fill(100);
+  for (const k of ["engulf", "pin", "doji", "struct", "streak", "macross", "retest"]) assert.equal(strat.dirOf(k, flat, bt.DEF[k]), null, k + " on a flat line");
+  const jump = [...Array(24).fill(100), 106], q = { lo: 20, hi: 80, fast: 3, slow: 8, mode: 1 };
+  assert.equal(strat.dirOf("macross", jump.slice(-strat.dayLen("macross", q)), q), "up", "price jumping above the slow average");
+  assert.equal(strat.dirOf("macross", jump.map((x) => 200 - x).slice(-strat.dayLen("macross", q)), q), "down");
+});
+
+// ---- inbox / app split ----
+test("update notes are kept apart from direct messages", async () => {
+  const dm = await import("../dm.js");
+  dm.send("u1", "hello from support");
+  dm.send("u1", "update note", { from: "Updates", quiet: true });
+  assert.equal(dm.listDirect("u1").length, 1);
+  assert.equal(dm.listQuiet("u1").length, 1);
+  assert.equal(dm.unreadDirect("u1"), 1);
+  assert.equal(dm.unreadQuiet("u1"), 1);
+  dm.markReadDirect("u1");
+  assert.equal(dm.unreadDirect("u1"), 0);
+  assert.equal(dm.unreadQuiet("u1"), 1, "reading the inbox must not mark updates read");
+  dm.markReadQuiet("u1");
+  assert.equal(dm.unreadQuiet("u1"), 0);
+});
+
+// ---- daily summary PDF ----
+test("the summary PDF has no orphan pages and a long trade list stays on a sensible number of pages", async () => {
+  const { buildPdf } = await import("../summary.js");
+  const names = ["Trend 1.5x (paper)", "Trend 1.5x + 1.8x (Stacked) (paper)", "ETH Trend 1.8x (paper)", "Live (real money) (live)"];
+  const today = Array.from({ length: 140 }, (_, i) => ({ t: Date.now() - i * 600000, label: names[i % 4], ticker: "KXBTC15M-26DEC071200-00", side: i % 2 ? "yes" : "no", contracts: 10 + (i % 9), cost: 9.5 + i / 10, result: i % 3 ? "yes" : "no", pnl: i % 3 ? 0.34 : -9.53 }));
+  const per = (label) => ({ label, paper: { trades: 10, wins: 6, losses: 4, winRate: 0.6, wagered: 100, pnl: 12.3 }, live: { trades: 2, wins: 1, losses: 1, winRate: 0.5, wagered: 20, pnl: -1.2 }, bots: names.map((n) => ({ label: n, trades: 4, wins: 2, losses: 2, winRate: 0.5, avgWin: 1.2, pnl: 2.2 })) });
+  const chunks = []; const sink = { write: (c) => chunks.push(Buffer.from(c)), end() {}, on() { return sink; }, once() { return sink; }, emit() {}, removeListener() {} };
+  const file = path.join(process.env.DATA_DIR, "s.pdf"); const out = fs.createWriteStream(file);
+  buildPdf(out, { name: "t@x.com", date: "2026-12-07", periods: [per("Today"), per("Last 7 days"), per("Last 30 days")], today, daily: Array.from({ length: 30 }, (_, i) => ({ date: "2026-11-" + String(i + 1).padStart(2, "0"), paper: { trades: 5, pnl: 1.5 }, live: { trades: 1, pnl: -0.5 } })), tz: 300 });
+  await new Promise((r) => out.on("finish", r));
+  const pdf = fs.readFileSync(file, "latin1"), pages = (pdf.match(/\/Type \/Page\b/g) || []).length;
+  assert.ok(pages >= 3 && pages <= 8, "pages: " + pages); // the old bug made a page for each stray cell (dozens of pages)
+});
+
+// ---- the web page and the server must at least parse ----
+test("every script in the web page parses", () => {
+  const html = fs.readFileSync(path.join(root, "public/index.html"), "utf8");
+  const blocks = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]);
+  assert.ok(blocks.length > 0);
+  for (const b of blocks) new Function(b);
+});
+test("server.js parses", () => {
+  const tmp = path.join(process.env.DATA_DIR, "server-check.mjs");
+  fs.copyFileSync(path.join(root, "server.js"), tmp);
+  const r = spawnSync(process.execPath, ["--check", tmp], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+});
