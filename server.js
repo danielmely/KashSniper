@@ -397,7 +397,12 @@ for (const id of ["custom", ...Object.keys(botmod.PRESETS)]) mkBot(id, botmod.lo
 for (const id of Object.keys(botmod.PRESETS)) { // one-time: save the trades the bot already holds into the never-trimmed archive
   try { const have = new Set(); try { for (const l of fs.readFileSync(path.join(REPORT_DIR(), id + ".ndjson"), "utf8").split("\n")) if (l) have.add(tkey(JSON.parse(l))); } catch {} for (const x of [...bots[id].state.trades].reverse()) if (!have.has(tkey(x))) archiveTrade(id, x); } catch {}
 }
-const mkSaved = (m) => { const st = botmod.loadState(m.id); st.mode = "preset"; st.preset = null; st.cfg = botmod.cleanCfg(m.tester, {}); return mkBot(m.id, st, m.uid); }; // a saved bot always runs exactly what was saved
+const mkSaved = (m) => {
+  const st = botmod.loadState(m.id); st.mode = "preset"; st.preset = null; st.cfg = botmod.cleanCfg(m.tester, {}); const b = mkBot(m.id, st, m.uid);
+  const c = (m.tester && m.tester.coin) || "BTC"; // gold, silver and the commodity coins are admin-only now: a standard user's older bot on one of them is switched off and cannot be switched back on
+  if (COMM_SIDE.has(c) && m.uid && !users.isOwner(m.uid)) { try { b.setEnabled(false); } catch {} b.setEnabled = () => {}; if (!m.blocked) { m.blocked = true; m.name = String((m.name || "My bot") + " (" + c + " not available)").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 60); try { saveSaved(); } catch {} } }
+  return b;
+}; // a saved bot always runs exactly what was saved
 for (const m of saved) mkSaved(m);
 // Everyone has their own private Custom paper bot and saved bots. The owner keeps the original "custom" bot and the saved bots made before accounts owned them (no uid).
 // Preset bots are shared signal engines (they also drive everyone's live bot), and only the owner sees them. Every other person gets a private paper copy of each preset: it starts empty and only collects data once they switch it on.
@@ -1254,7 +1259,7 @@ app.post("/api/saved/rename", mySaved, (req, res) => { const m = saved.find((x) 
 app.post("/api/saved/duplicate", mySaved, (req, res) => {
   const m0 = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (!m0) return res.status(404).json({});
   if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
-  const m = { ...JSON.parse(JSON.stringify(m0)), id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName("Copy of " + m0.name) || "Copy", created: Date.now(), uid: req.uid };
+  const m = { ...JSON.parse(JSON.stringify(m0)), id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName("Copy of " + m0.name) || "Copy", created: Date.now(), uid: req.uid }; m.tester = { ...m.tester, coin: coinFor(m.tester && m.tester.coin, req.uid) }; delete m.blocked;
   saved.push(m); saveSaved(); mkSaved(m); res.json({ id: m.id, name: m.name });
 });
 app.post("/api/saved/delete", mySaved, (req, res) => { const i = saved.findIndex((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (i < 0) return res.status(404).json({}); const [m] = saved.splice(i, 1); delete bots[m.id]; botmod.forgetState(m.id); saveSaved(); res.json({ ok: true }); });
