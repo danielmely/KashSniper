@@ -521,6 +521,7 @@ const btCache = new Map(); // identical settings on identical history give the i
 app.get("/api/backtest", (req, res) => {
   let o = {}; try { o = JSON.parse(String(req.query.p || "{}")) || {}; } catch {}
   { const u = users.optUid(req); if (!u || !users.isOwner(u)) o.kinds = (Array.isArray(o.kinds) ? o.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin)); } // admin-only kinds stay out of everyone else's tester
+  { const u = users.optUid(req); if (!u || !users.isOwner(u)) delete o.combo; } // combos are admin only
   const coin = coinFor(o.coin, users.optUid(req)), samples = samplesWith(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
   let r = btCache.get(key);
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }

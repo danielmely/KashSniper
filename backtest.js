@@ -84,6 +84,12 @@ function pick(kind, s, k, o) {
   }
   return null;
 }
+// Combo: every member kind must pick a bet, and all of them must pick the same side. Each member keeps its own price band and settings.
+function pickCombo(s, k, o) {
+  let side = null, tp = 0, rsi = null;
+  for (const m of o.combo.kinds) { const pk = pick(m, s, k, o); if (!pk || (side && pk.side !== side)) return null; side = pk.side; if (!tp && pk.tp) tp = pk.tp; if (!rsi && pk.rsi) rsi = pk.rsi; }
+  return side ? { side, ...(tp ? { tp } : {}), ...(rsi ? { rsi } : {}) } : null;
+}
 // One bet: returns { cost (cents per contract incl. fee), pnl (cents per contract), win } or null. tp = sell once it has gained this many cents; sl = sell once it has lost this many.
 function settle(s, k, side, tp, sl, slip, tpAbs, rsx) {
   const sp = sideP(s.p[k], side), c = sp + slip; if (c >= 99) return null;
@@ -129,6 +135,7 @@ export function normalize(o = {}) {
     sides: ["yes", "no"].includes(o.sides) ? o.sides : "both",
     sizeMode: o.sizeMode === "fixed" ? "fixed" : "pct", pct: clamp(o.pct, 1, 100, 5), fixed: clamp(o.fixed, 1, 1e6, 5),
     maxBet: clamp(o.maxBet, 1, 1e6, MAX_BET), slip: SLIP,
+    combo: (() => { const ck = [...new Set((Array.isArray((o.combo || {}).kinds) ? o.combo.kinds : []).filter((k) => KINDS[k] && k !== "combo"))].slice(0, 4); return { on: !!(o.combo && o.combo.on) && ck.length >= 2, kinds: ck }; })(), // combo: bet only when every chosen kind picks the same side
     stack: { on: !!(o.stack && o.stack.on), z: clamp((o.stack || {}).z, 0.1, 10, 1.8), pct: clamp((o.stack || {}).pct, 1, 100, 5) },
     tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), slUsd: clamp(o.slUsd, 0, 100, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),
@@ -138,14 +145,15 @@ export function normalize(o = {}) {
   };
 }
 export function backtest(samples, opts = {}) {
-  const now = opts.now || Date.now(), o = normalize(opts), { days, amount, kinds, minutes } = o;
-  if (kinds.includes("wstreak")) { const ri = indexOf(samples); o.rget = (t) => ri.get(t); }
+  const now = opts.now || Date.now(), o = normalize(opts), { days, amount, minutes } = o;
+  const cb = o.combo.on; let kinds = o.kinds; if (cb) kinds = ["combo"]; // a combo is tested as one bet kind
+  if (kinds.includes("wstreak") || (cb && o.combo.kinds.includes("wstreak"))) { const ri = indexOf(samples); o.rget = (t) => ri.get(t); }
   const all = prep(samples), from = now / 1000 - days * DAY;
   let win = all.filter((s) => s.close >= from && s.close <= now / 1000), newsSkipped = 0; const newsDays = new Set();
   if (typeof opts.skipDay === "function") { const keep = []; for (const s of win) { if (opts.skipDay(s.close)) { newsSkipped++; newsDays.add(Math.floor(s.close / DAY)); } else keep.push(s); } win = keep; } // optional: leave out high-impact news days
   const cov = { eligible: all.length, markets: win.length, oldest: all.length ? all[0].close * 1000 : null, newest: all.length ? all[all.length - 1].close * 1000 : null };
   cov.spanDays = cov.oldest ? Math.max(0, (Math.min(now, cov.newest) - Math.max(cov.oldest, from * 1000)) / (DAY * 1000)) : 0;
-  const per = Object.fromEntries(kinds.map((k) => [k, { kind: k, label: KINDS[k].label, trades: 0, wins: 0, pnl: 0, staked: 0 }]));
+  const per = Object.fromEntries(kinds.map((k) => [k, { kind: k, label: k === "combo" ? "Combo: " + o.combo.kinds.map((m) => KINDS[m].label).join(" + ") : KINDS[k].label, trades: 0, wins: 0, pnl: 0, staked: 0 }]));
   let winPnl = 0, bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
   const sz = {}, tiers = []; for (const kd of kinds) { tiers.push({ kd, oo: o, pct: o.pct }); if (kd === "trend" && o.stack.on) tiers.push({ kd, oo: { ...o, kp: { ...o.kp, trend: { ...o.kp.trend, z: o.stack.z } } }, pct: o.stack.pct }); }
   for (const s of win) {
@@ -155,7 +163,7 @@ export function backtest(samples, opts = {}) {
     for (const { kd, oo, pct } of tiers) {
       let placed = null, ctx = null;
       for (const k of minutes) {
-        const pk = pick(kd, s, k, oo); if (!pk) continue;
+        const pk = kd === "combo" ? pickCombo(s, k, oo) : pick(kd, s, k, oo); if (!pk) continue;
         const tp = o.tp === null ? (pk.tp || 0) : o.tp, r = settle(s, k, pk.side, tp, o.sl, o.slip, o.tpAbs, pk.rsi); if (!r) continue;
         placed = r; ctx = { k, side: pk.side, tp, rsi: pk.rsi }; break;
       }

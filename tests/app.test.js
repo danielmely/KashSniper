@@ -102,6 +102,16 @@ test("the 15-minute streak bet backtests, sides follow the mode, and only on kno
   assert.ok(a.pnl !== b.pnl, "opposite modes should not give the same result");
   assert.ok(bt.KINDS.wstreak.admin, "must be admin only");
 });
+test("a combo bets only when every chosen kind picks the same side", () => {
+  const W = 900, base = Math.floor(Date.now() / 1000 / W) * W - 400 * W, S = [];
+  for (let i = 0; i < 400; i++) { const close = base + i * W, won = !(i % 7 < 4); const b = new Float32Array(31).fill(100), p = new Uint8Array(16).fill(50); S.push({ cat: "Crypto", close, won, tg: 100, b, p, asset: "BTC" }); }
+  const run = (kinds, combo, mode) => bt.backtest(S, { days: 30, amount: 1000, sizeMode: "fixed", fixed: 5, kinds, combo, minutes: [5], kp: { wstreak: { n: 3, mode, lo: 1, hi: 99 }, favorite: { lo: 1, hi: 99 } } });
+  const fav = run(["favorite"]), st = run(["wstreak"], null, 0), c0 = run([], { on: true, kinds: ["wstreak", "favorite"] }, 0), c1 = run([], { on: true, kinds: ["wstreak", "favorite"] }, 1);
+  assert.ok(c0.trades > 0 && c0.trades <= Math.min(fav.trades, st.trades), "a combo cannot bet more often than its members");
+  assert.ok(c0.trades + c1.trades <= fav.trades, "continue and reverse combos together cannot exceed the favorite bets");
+  assert.match(c0.perKind[0].label, /Combo/);
+  assert.equal(run(["favorite"], { on: true, kinds: ["wstreak"] }).trades, fav.trades, "a one-member combo is ignored");
+});
 test("the streak-only sweep tests every run length and mode, and the normal sweep leaves streak bets out", async () => {
   const { runSweep } = await import("../sweep.js"), W = 900, now = Date.now(), base = Math.floor(now / 1000 / W) * W - 3000 * W, S = [];
   let x = 1; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
