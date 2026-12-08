@@ -1155,7 +1155,7 @@ function acctDraw(a){const e=$('acct');if(!e)return;const u2=v=>'$'+(+v).toLocal
  setIf('acct',x)}
 function acctUse(){const a=S.acct;if(!a||!a.on||!(a.balance>=1))return;$('money').value=a.balance;saveBal();updBal();chips()}
 function acctSync(){const a=S.acct;if(CFG.balSync&&a&&a.on&&a.balance>=1&&Math.abs((+CFG.money||0)-a.balance)>=0.005){$('money').value=a.balance;saveBal();updBal();chips()}}
-async function acctPoll(){try{S.acct=await (await pfetch('acct','/api/account')).json();acctSync();acctDraw(S.acct)}catch(e){}setTimeout(acctPoll,15000)}
+async function acctPoll(){try{S.acct=await (await pfetch('acct','/api/account')).json();{const a=S.acct;if(a&&a.on&&a.balance>=1&&CFG.balSync===undefined){CFG.balSync=true;saveCfg()}} /* first time connected: the bankroll follows the Kalshi balance until the user turns it off or types their own */acctSync();acctDraw(S.acct)}catch(e){}setTimeout(acctPoll,15000)}
 function toggleBot(){CFG.botOpen=!CFG.botOpen;saveCfg();drawBot()}
 
 function applyTheme(){const d=isDark();document.documentElement.dataset.theme=d?'dark':'light';colors();document.querySelector('meta[name=theme-color]').setAttribute('content',d?'#0f1113':'#fafaf7');drawLive();if(S.lastOut)draw(S.lastOut)}
