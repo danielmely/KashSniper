@@ -561,9 +561,9 @@ function startSweep(mode) {
 // Profit Calculator: every user can look up the crypto sweep (it is built on first use and refreshed daily) to find the strategy closest to their numbers
 app.get("/api/calc/match", users.requireUser, (req, res) => {
   const W = SWK.crypto, r = W.res;
-  if (!W.running && (!r || !r.all || !r.all.some((x) => x.awr != null) || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto");
-  const ok = r && r.all && r.all.some((x) => x.awr != null);
-  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds })) : [] });
+  if (!W.running && (!r || !r.all || !r.all.some((x) => x.oos != null) || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto");
+  const ok = r && r.all && r.all.some((x) => x.awr != null && x.oos != null);
+  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null && x.oos != null).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds, oos: x.oos, oosN: x.oosN })) : [] });
 });
 app.post("/api/admin/sweep", users.requireOwner, (req, res) => { // one sweep per app side: crypto coins on the crypto side, commodities on the commodities side
   const mode = swMode((req.body || {}).mode || req.query.mode), W = SWK[mode];
