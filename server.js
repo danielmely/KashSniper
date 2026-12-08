@@ -685,15 +685,24 @@ app.get("/api/live/candles", users.requireUser, wrap(async (req, res) => {
 }));
 const markRest = new Map(); // ticker -> { t, v }: bids read from Kalshi's market page when the quote stream has been quiet (a quiet market sends no updates, so its price would otherwise go missing)
 app.get("/api/live/marks", users.requireUser, wrap(async (req, res) => { // live sell prices (bids) of the markets a user has open, from the real-time Kalshi quote feed
-  const out = {}, cn = (x) => { const n = Math.round(parseFloat(x) * 100); return Number.isFinite(n) ? n : null; };
-  for (const t of String(req.query.t || "").split(",").filter((x) => /^[A-Z0-9.-]{3,60}$/.test(x)).slice(0, 10)) {
-    qWatch(t); const q = qt[t];
-    if (q && Date.now() - q.ts < 8000) { out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts }; continue; }
-    let r = markRest.get(t);
-    if (!r || Date.now() - r.t > 2500) { try { const m = ((await getJson(BASE + "/markets/" + encodeURIComponent(t))) || {}).market || {}, yb = cn(m.yes_bid_dollars), nb = cn(m.no_bid_dollars); r = { t: Date.now(), v: yb != null && nb != null ? { yb, nb, age: 0 } : null }; markRest.set(t, r); } catch { r = r || null; } }
-    if (r && r.v) out[t] = r.v; else if (q && Date.now() - q.ts < 60000) out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts };
-  }
-  res.json(out);
+  // Long poll: if the caller already holds the current prices (its signature `s`), wait up to 8 seconds for a change before answering, so an unchanged price costs nothing
+  const cn = (x) => { const n = Math.round(parseFloat(x) * 100); return Number.isFinite(n) ? n : null; }, tks = String(req.query.t || "").split(",").filter((x) => /^[A-Z0-9.-]{3,60}$/.test(x)).slice(0, 10);
+  const sigOf = (o) => Object.keys(o).sort().map((k) => k + ":" + o[k].yb + ":" + o[k].nb).join("|");
+  const compute = async () => {
+    const out = {};
+    for (const t of tks) {
+      qWatch(t); const q = qt[t];
+      if (q && Date.now() - q.ts < 8000) { out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts }; continue; }
+      let r = markRest.get(t);
+      if (!r || Date.now() - r.t > 2500) { try { const m = ((await getJson(BASE + "/markets/" + encodeURIComponent(t))) || {}).market || {}, yb = cn(m.yes_bid_dollars), nb = cn(m.no_bid_dollars); r = { t: Date.now(), v: yb != null && nb != null ? { yb, nb, age: 0 } : null }; markRest.set(t, r); } catch { r = r || null; } }
+      if (r && r.v) out[t] = r.v; else if (q && Date.now() - q.ts < 60000) out[t] = { yb: 100 - q.na, nb: 100 - q.ya, age: Date.now() - q.ts };
+    }
+    return out;
+  };
+  let gone = false; req.on("close", () => { gone = true; });
+  const had = String(req.query.s || ""), end = Date.now() + 8000; let out = await compute(), sig = sigOf(out);
+  while (had && sig === had && Date.now() < end && !gone) { await new Promise((r) => setTimeout(r, 100)); out = await compute(); sig = sigOf(out); }
+  if (!gone) res.json({ ...out, _s: sig });
 }));
 // Real-money results of each preset bot (joined from the order ledger and Kalshi's settled markets), shown next to the bot's simulated numbers
 const botLedgerMemo = { sig: "", by: new Map() };
