@@ -81,3 +81,24 @@ test("server.js parses", () => {
   const r = spawnSync(process.execPath, ["--check", tmp], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 });
+
+// ---- 15-minute streak bets ----
+test("streak helpers read runs of 15-minute windows correctly", async () => {
+  const sk = await import("../streak.js"), W = sk.WIN, res = [true, true, false, false, false, false, false]; // oldest -> newest
+  const get = (t) => res[(t - 1000 * W) / W]; // window i closes at (1000+i)*W
+  const close = (1000 + res.length) * W;
+  assert.equal(sk.windowDir(get, close, 5), "down"); assert.equal(sk.windowDir(get, close, 6), null);
+  assert.equal(sk.windowDir((t) => (t === close - W ? undefined : false), close, 2), null); // an unknown window gives no signal
+  assert.equal(sk.streakDir("down", 0), "down"); assert.equal(sk.streakDir("down", 1), "up"); assert.equal(sk.streakDir(null, 1), null);
+  assert.deepEqual(sk.streakNow(get, close), { len: 5, dir: "down" });
+});
+test("the 15-minute streak bet backtests, sides follow the mode, and only on known windows", () => {
+  const W = 900, base = Math.floor(Date.now() / 1000 / W) * W - 400 * W, S = [];
+  for (let i = 0; i < 400; i++) { const close = base + i * W, won = !(i % 7 < 4); const b = new Float32Array(31).fill(100), p = new Uint8Array(16).fill(50); b[1] = 100; S.push({ cat: "Crypto", close, won, tg: 100, b, p, asset: "BTC" }); }
+  const mk = (mode) => bt.backtest(S, { days: 30, amount: 1000, sizeMode: "fixed", fixed: 5, kinds: ["wstreak"], minutes: [5], kp: { wstreak: { n: 3, mode, lo: 1, hi: 99 } } });
+  const a = mk(0), b = mk(1);
+  assert.ok(a.trades > 0 && b.trades > 0, "no trades");
+  assert.ok(a.trades === b.trades, "continue and reverse should bet on the same windows");
+  assert.ok(a.pnl !== b.pnl, "opposite modes should not give the same result");
+  assert.ok(bt.KINDS.wstreak.admin, "must be admin only");
+});

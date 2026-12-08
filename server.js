@@ -392,7 +392,7 @@ process.on("SIGTERM", () => { for (const id of Object.keys(bots)) { try { botmod
 const NEWS_FILE = () => path.join(process.env.DATA_DIR || "./data", "newsblock.json");
 let newsGlobal = (() => { try { const j = JSON.parse(fs.readFileSync(NEWS_FILE(), "utf8")); return { on: !!j.on, scope: j.scope === "all" ? "all" : "us" }; } catch { return { on: false, scope: "us" }; } })();
 const ppMeta = {}; // private paper copies of the preset bots: id -> preset key
-const mkBot = (id, state, uid) => (bots[id] = botmod.createBot({ canTrade: () => (botmod.PRESETS[ppMeta[id] || id] ? null : cal.newsReason(uid && !users.isOwner(uid) ? users.getNewsBlock(uid) : newsGlobal)), recFor: (n) => strat.recommend(hist.getSamples(), { minutes: n, cat: hist.CATEGORY }), state, onTrade: (tr) => archiveTrade(id, tr), onChange: () => botmod.saveState(bots[id].state, id), onEntry: (e) => { fanOut(id, e); } }));
+const mkBot = (id, state, uid) => (bots[id] = botmod.createBot({ adminOk: () => !uid || users.isOwner(uid), canTrade: () => (botmod.PRESETS[ppMeta[id] || id] ? null : cal.newsReason(uid && !users.isOwner(uid) ? users.getNewsBlock(uid) : newsGlobal)), recFor: (n) => strat.recommend(hist.getSamples(), { minutes: n, cat: hist.CATEGORY }), state, onTrade: (tr) => archiveTrade(id, tr), onChange: () => botmod.saveState(bots[id].state, id), onEntry: (e) => { fanOut(id, e); } }));
 for (const id of ["custom", ...Object.keys(botmod.PRESETS)]) mkBot(id, botmod.loadState(id));
 for (const id of Object.keys(botmod.PRESETS)) { // one-time: save the trades the bot already holds into the never-trimmed archive
   try { const have = new Set(); try { for (const l of fs.readFileSync(path.join(REPORT_DIR(), id + ".ndjson"), "utf8").split("\n")) if (l) have.add(tkey(JSON.parse(l))); } catch {} for (const x of [...bots[id].state.trades].reverse()) if (!have.has(tkey(x))) archiveTrade(id, x); } catch {}
@@ -515,6 +515,7 @@ import { EXTRA_KINDS } from "./strategy.js";
 const btCache = new Map(); // identical settings on identical history give the identical answer (for the same minute)
 app.get("/api/backtest", (req, res) => {
   let o = {}; try { o = JSON.parse(String(req.query.p || "{}")) || {}; } catch {}
+  { const u = users.optUid(req); if (!u || !users.isOwner(u)) o.kinds = (Array.isArray(o.kinds) ? o.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin)); } // admin-only kinds stay out of everyone else's tester
   const coin = hist.coinOk(o.coin) ? o.coin : "BTC", samples = samplesWith(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
   let r = btCache.get(key);
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }
@@ -563,7 +564,7 @@ app.get("/api/calc/match", users.requireUser, (req, res) => {
   const W = SWK.crypto, r = W.res;
   if (!W.running && (!r || !r.all || !r.all.some((x) => x.oos != null) || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto");
   const ok = r && r.all && r.all.some((x) => x.awr != null && x.oos != null);
-  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null && x.oos != null).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds, oos: x.oos, oosN: x.oosN })) : [] });
+  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null && x.oos != null && (users.isOwner(req.uid) || !(KINDS[x.kind] && KINDS[x.kind].admin))).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds, oos: x.oos, oosN: x.oosN })) : [] });
 });
 app.post("/api/admin/sweep", users.requireOwner, (req, res) => { // one sweep per app side: crypto coins on the crypto side, commodities on the commodities side
   const mode = swMode((req.body || {}).mode || req.query.mode), W = SWK[mode];
@@ -820,6 +821,28 @@ hist.setOnKeep((r) => {
   for (const o of users.userList()) if (users.isOwner(o.uid)) { dm.send(o.uid, text, { from: "System", quiet: true }); tg.send(o.uid, null, text); }
 });
 // Telegram alerts to the owner account(s) only: new accounts, referral-code copies and live bots started by other people
+// ---- 15-minute streak alerts (admin only): a note when a coin's last N windows all went the same way ----
+import * as stk from "./streak.js";
+const SA_FILE = () => path.join(process.env.DATA_DIR || "./data", "streakalert.json");
+let SA = { on: true, n: 5, coins: ["BTC", "ETH"], sent: {} };
+try { SA = { ...SA, ...JSON.parse(fs.readFileSync(SA_FILE(), "utf8")) }; } catch {}
+const saSave = () => { try { fs.mkdirSync(path.dirname(SA_FILE()), { recursive: true }); fs.writeFileSync(SA_FILE(), JSON.stringify(SA)); } catch {} };
+const saNow = () => Object.keys(hist.COINS).map((c) => { const r = stk.streakNow((t) => stk.resultOf(c, t), stk.nextClose()); return { coin: c, label: hist.COINS[c].label, len: r.len, dir: r.dir }; });
+async function streakTick() {
+  await stk.refreshLive();
+  if (!SA.on) return;
+  const nc = stk.nextClose(), get = (c) => (t) => stk.resultOf(c, t);
+  for (const c of SA.coins) {
+    if (!hist.coinOk(c)) continue; const r = stk.streakNow(get(c), nc); if (r.len < SA.n) continue;
+    const key = c + r.dir + r.len + ":" + nc; if (SA.sent[key]) continue; SA.sent[key] = 1;
+    const st = stk.contStats(c, r.dir, r.len), up = r.dir === "up", close = new Date(nc * 1000).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
+    const text = `${hist.COINS[c].label}: ${r.len} straight ${up ? "ups 🟢" : "downs 🔻"}${r.len >= 7 ? " 🔥" : ""}\nThe next 15-minute market closes at ${close} ET.` + (st.n >= 20 ? `\nSaved history: after ${r.len}+ ${up ? "ups" : "downs"} in a row the next window ${up ? "went up" : "went down"} ${Math.round(st.cont * 100)}% of the time (${st.n} times).` : "");
+    for (const o of users.userList()) if (users.isOwner(o.uid)) { dm.send(o.uid, text, { from: "Streak alert", quiet: true }); tg.send(o.uid, null, text); }
+  }
+  const ks = Object.keys(SA.sent); if (ks.length > 300) for (const k of ks.slice(0, ks.length - 200)) delete SA.sent[k]; saSave();
+}
+app.get("/api/admin/streak", users.requireOwner, (req, res) => res.json({ on: SA.on, n: SA.n, coins: SA.coins, all: Object.entries(hist.COINS).map(([k, v]) => ({ code: k, label: v.label })), now: saNow() }));
+app.post("/api/admin/streak", users.requireOwner, (req, res) => { const b = req.body || {}; if (typeof b.on === "boolean") SA.on = b.on; if (b.n !== undefined) SA.n = Math.max(2, Math.min(10, Math.round(Number(b.n)) || 5)); if (Array.isArray(b.coins)) SA.coins = b.coins.filter((c) => hist.coinOk(c)); saSave(); res.json({ ok: true, on: SA.on, n: SA.n, coins: SA.coins }); });
 function ownerTg(text) { try { for (const o of users.userList()) if (users.isOwner(o.uid)) tg.send(o.uid, null, text); } catch {} }
 function newAcct(before, how) { try { const l = users.userList(); if (l.length > before) { const n = l.reduce((a, b) => ((b.created || 0) > (a.created || 0) ? b : a)); ownerTg(`🆕 New account${how}: ${n.email}`); } } catch {} }
 const refSeen = new Map();
@@ -1218,7 +1241,8 @@ const testSummary = (t) => { try { const r = backtest(samplesWith(hist.coinOk(t.
 const mySaved = (req, res, next) => { const uid = users.optUid(req); if (!uid) return res.status(401).json({ error: "Sign in needed." }); req.uid = uid; next(); };
 app.post("/api/saved", mySaved, (req, res) => {
   if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
-  const t = (req.body && req.body.tester) || {}, cfg = botmod.cleanCfg(t, {});
+  const t = (req.body && req.body.tester) || {}; if (!users.isOwner(req.uid)) t.kinds = (Array.isArray(t.kinds) ? t.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin));
+  const cfg = botmod.cleanCfg(t, {});
   if (!cfg.kinds.length) return res.status(400).json({ error: "Pick at least one kind of bet first." });
   const m = { id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName(req.body.name) || "My bot", tester: { ...t, coin: hist.coinOk(t.coin) ? t.coin : "BTC", days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 }, created: Date.now(), uid: req.uid };
   m.test = testSummary(m.tester);
@@ -1397,6 +1421,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   // (to stay inside Kalshi's rate limit); then every hour the new markets are added, and once a day the new days of the year.
   const keeper = async () => { for (const c of ["BTC", ...ALT]) { try { await (c === "BTC" ? hist.keepBtc() : hist.keepCoin(c)); } catch (e) { console.error("keeper", c, e.message || e); } } };
   setInterval(() => { for (const c of lives.values()) c.tick().catch(() => {}); }, 15000);
+  setTimeout(() => { streakTick().catch(() => {}); setInterval(() => streakTick().catch(() => {}), 30000); }, 20000); // keep the newest 15-minute results fresh (for streak bets) and send streak alerts
   setInterval(() => { for (const c of lives.values()) c.warm().catch(() => {}); }, 5000); // armed accounts: keep balance/open money fresh in memory and the Kalshi connection warm // finish "end session" requests once the open trade has settled
   const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); keeper(); setInterval(keeper, 3600000); };
   setTimeout(startKeeper, 20000);

@@ -6,6 +6,7 @@ import fs from "fs";
 import path from "path";
 import { dayLen, feeC, SLIP, ctxOf, passes, filterText, momZ, rsi, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 import { normalize, inHours, DEF, KINDS } from "./backtest.js";
+import { windowDir, streakDir, resultOf } from "./streak.js";
 
 const FILE = (id = "custom") => path.join(process.env.DATA_DIR || "./data", id === "custom" ? "bot.json" : "bot-" + id + ".json");
 const WINDOW = 25;           // seconds after a minute mark during which that part may still be bought
@@ -41,7 +42,7 @@ export function newState(start = 100, key = "trend15") {
   return { v: 1, mode: "preset", preset: key, cfg: cleanCfg({}, PRESETS[key].cfg), enabled: false, runDays: null, run: null, startBalance: start, cash: start, realized: 0, lots: [], trades: [], plans: {}, log: [], dailyLossPct: 10, day: { key: "", startEquity: start, pnl: 0, halted: false }, seq: 0 };
 }
 
-export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onTrade = () => {}, canTrade = () => null, state = newState() }) {
+export function createBot({ adminOk = () => true, recFor, onChange = () => {}, onEntry = () => {}, onTrade = () => {}, canTrade = () => null, state = newState() }) {
   const S = state;
   const note = (now, msg) => { S.log.unshift({ t: now, msg }); if (S.log.length > 40) S.log.length = 40; };
   const openCost = () => S.lots.reduce((a, l) => a + (l.contracts * l.entry) / 100 + l.fee, 0);
@@ -171,6 +172,10 @@ export function createBot({ recFor, onChange = () => {}, onEntry = () => {}, onT
     if (kind === "favorite") return ok(fav) && inb(spOf(fav)) ? { side: fav } : null;
     if (kind === "longshot") return ok(dog) && inb(spOf(dog)) ? { side: dog } : null;
     if (kind === "flip") return ok(fav) && inb(spOf(fav)) ? { side: fav, tp: q.tp } : null;
+    if (kind === "wstreak") { // the last N 15-minute windows of this coin all went the same way (admin only)
+      if (!adminOk()) return null; const coin = ((/^KX([A-Z]+)15M-/.exec(mkt.ticker)) || [])[1]; if (!coin) return null;
+      const d = streakDir(windowDir((t) => resultOf(coin, t), Math.round(mkt.close / 1000), Math.round(q.n || 4)), q.mode), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(spOf(side)) ? { side } : null;
+    }
     if (EXTRA_KINDS.includes(kind)) { // volume and hourly/daily-level signals: live volumes and levels come from Coinbase, refreshed in the background
       const coin = ((/^KX([A-Z]+)15M-/.exec(mkt.ticker)) || [])[1], ex = coin && liveArrays(coin, Math.round(mkt.close / 60000) * 60); if (!ex) return null;
       const len = kind === "volspike" || kind === "vwap" || kind === "flow" ? Math.round(q.n) + 1 : 2, c = [], v = [];
