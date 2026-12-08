@@ -863,11 +863,12 @@ app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   if (b.cancel) { RA.cancel = true; return res.json({ ok: true }); }
   if (RA.running) return res.json({ running: true });
   const coin = hist.coinOk(b.coin) && !COMM_SIDE.has(b.coin) ? b.coin : "BTC", size = Math.max(2, Math.min(4, Math.round(Number(b.size)) || 3));
-  const kinds = Object.keys(KINDS).filter((k) => !RA_SKIP.has(k)), combos = [];
+  const ok = (k) => KINDS[k] && !RA_SKIP.has(k), kinds = Array.isArray(b.kinds) && b.kinds.length ? [...new Set(b.kinds)].filter(ok) : Object.keys(KINDS).filter(ok), combos = [];
+  if (kinds.length < 2) return res.json({ error: "Pick at least 2 kinds of bet." });
   const rec = (start, cur) => { if (cur.length >= 2) combos.push(cur.slice()); if (cur.length >= size) return; for (let i = start; i < kinds.length; i++) { cur.push(kinds[i]); rec(i + 1, cur); cur.pop(); } };
   rec(0, []);
   const base = { coin, days: Math.max(1, Math.min(365, Number(b.days) || 90)), amount: 1000, minutes: [Math.max(1, Math.min(14, Number(b.min) || 5))], pct: 5, sides: ["yes", "no"].includes(b.side) ? b.side : "both", sizeMode: "fixed", fixed: 5, maxBet: 250, sl: 0, tp: null, kp: { wstreak: { lo: 20, hi: 80, n: Number(b.n) || 3, mode: b.mode === 1 ? 1 : 0 } }, stack: { on: false } };
-  Object.assign(RA, { running: true, cancel: false, done: 0, total: combos.length, err: null, res: null, t0: Date.now(), cfg: { coin, size, days: base.days, min: base.minutes[0], side: base.sides } });
+  Object.assign(RA, { running: true, cancel: false, done: 0, total: combos.length, err: null, res: null, t0: Date.now(), cfg: { coin, size, nk: kinds.length, days: base.days, min: base.minutes[0], side: base.sides } });
   setTimeout(async () => {
     try {
       const samples = samplesWith(coin); if (samples.length < 200) throw new Error("Not enough saved history yet for this coin.");
