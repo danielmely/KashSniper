@@ -870,7 +870,7 @@ app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   const rec = (start, cur) => { if (cur.length >= 2) combos.push(cur.slice()); if (cur.length >= size) return; for (let i = start; i < kinds.length; i++) { cur.push(kinds[i]); rec(i + 1, cur); cur.pop(); } };
   rec(0, []);
   const sts = []; for (const coin of coins) for (const days of dayz) for (const min of mins) for (const side of sides) sts.push({ coin, days, min, side });
-  if (sts.length * combos.length > 500000) return res.json({ error: `That is ${sts.length * combos.length} tests, over the 500,000 limit. Pick fewer kinds, coins, minutes, sides or periods.` });
+  if (sts.length * combos.length > 1000000) return res.json({ error: `That is ${sts.length * combos.length} tests, over the 1,000,000 limit. Pick fewer kinds, coins, minutes, sides or periods.` });
   const kp = { wstreak: { lo: 20, hi: 80, n: Number(b.n) || 3, mode: b.mode === 1 ? 1 : 0 } };
   Object.assign(RA, { work: 0, running: true, cancel: false, done: 0, total: sts.length * combos.length, err: null, res: null, t0: Date.now(), cfg: { size, nk: kinds.length, settings: sts.length } });
   setTimeout(async () => {
