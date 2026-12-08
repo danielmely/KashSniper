@@ -724,6 +724,9 @@ app.get("/api/live/bybot", users.requireUser, wrap(async (req, res) => {
     const pnl = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars), share = 1 / bs.size;
     for (const b of bs) { const x = out[b] || (out[b] = { n: 0, wins: 0, pnl: 0 }); x.n += share; if (pnl > 0) x.wins += share; x.pnl += pnl * share; }
   }
+  const ex = {}; // planned vs actual per bot, from the order ledger: price seen when the signal fired vs the price paid, and how much of the wanted size filled
+  try { for (const ln of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (!ln) continue; let r; try { r = JSON.parse(ln); } catch { continue; } if (r.uid !== req.uid || !r.bot) continue; const e = ex[r.bot] || (ex[r.bot] = { o: 0, miss: 0, want: 0, fill: 0, sl: 0, sn: 0, cost: 0 }); e.o++; e.want += num(r.wanted); e.fill += num(r.filled); if (!num(r.filled)) e.miss++; else if (r.cost && r.saw != null) { e.sl += (num(r.cost) / num(r.filled) - num(r.saw)) * num(r.filled); e.sn += num(r.filled); e.cost += num(r.cost); } } } catch {}
+  for (const [id, e] of Object.entries(ex)) { const x = out[id] || (out[id] = { n: 0, wins: 0, pnl: 0 }); x.orders = e.o; x.missed = e.miss; x.fillPct = e.want ? Math.round(e.fill / e.want * 100) : null; x.slip = e.sn ? Math.round(e.sl / e.sn * 10) / 10 : null; x.entry = e.sn ? Math.round(e.cost / e.sn * 10) / 10 : null; }
   for (const b of Object.keys(out)) { out[b].n = Math.round(out[b].n); out[b].wins = Math.round(out[b].wins); out[b].pnl = Math.round(out[b].pnl * 100) / 100; }
   res.json({ bots: out });
 }));
