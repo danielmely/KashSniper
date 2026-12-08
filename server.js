@@ -909,6 +909,11 @@ app.post("/api/admin/combos/saved", users.requireOwner, (req, res) => {
   CS = CS.filter((x) => key(x) !== key(e)); CS.unshift(e); if (CS.length > 200) CS.length = 200; csSave(); res.json({ list: CS });
 });
 app.post("/api/admin/combos/saved/delete", users.requireOwner, (req, res) => { CS = CS.filter((x) => x.id !== (req.body && req.body.id)); csSave(); res.json({ list: CS }); });
+// Admin: cancel every price-history download in progress and pause the automatic ones until resumed
+const dlStatus = () => { const run = []; for (const c of ["BTC", ...ALT]) { const d = hist.deepInfoFor(c), k = hist.keep[c]; if (d.status === "running" || (k && k.status === "running") || (c === "BTC" && hist.state.status === "running")) run.push(c); } return { paused: hist.downloadsPaused(), running: run }; };
+app.get("/api/admin/downloads", users.requireOwner, (_req, res) => res.json(dlStatus()));
+app.post("/api/admin/downloads/cancel", users.requireOwner, (_req, res) => { hist.cancelDownloads(); res.json(dlStatus()); });
+app.post("/api/admin/downloads/resume", users.requireOwner, (_req, res) => { hist.resumeDownloads(); res.json(dlStatus()); });
 app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
   const nc = stk.nextClose(), codes = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c));
   res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
@@ -1227,7 +1232,7 @@ async function syncHistoryAll() {
     for (const c of ["BTC", ...ALT]) {
       try {
         for (let i = 0; i < 720; i++) { const d = hist.deepInfoFor(c), k = hist.keep[c]; if (d.status !== "running" && !(k && k.status === "running") && !(c === "BTC" && hist.state.status === "running")) break; await sleep(5000); }
-        const d = hist.deepInfoFor(c); if (d.count && (d.days || 0) >= 365 && d.finished && d.finished >= dayStart) continue;
+        const d = hist.deepInfoFor(c); if (hist.downloadsPaused() || (d.count && (d.days || 0) >= 365 && d.finished && d.finished >= dayStart)) continue;
         await (c === "BTC" ? hist.deepRun(365) : hist.deepRunFor(c, 365));
       } catch (e) { console.error("history sync", c, e.message || e); }
     }
@@ -1487,7 +1492,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   console.log("history from disk:", loaded);
   // Download the crypto history once, right after the app starts, and keep it in memory until the app closes. If a download is cut short
   // (for example Kalshi answers "too many requests"), try again until it completes.
-  const loadHistory = async () => { await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
+  const loadHistory = async () => { if (hist.downloadsPaused()) { setTimeout(loadHistory, 60000); return; } await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
   setTimeout(loadHistory, 3000);
   timingCheck();
   sports.load(); setTimeout(() => { sports.run(365).catch(() => {}); setInterval(() => { sports.run(365).catch(() => {}); }, 24 * 3600 * 1000); }, 120000);
