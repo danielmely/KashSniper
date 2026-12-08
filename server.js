@@ -862,29 +862,38 @@ app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   const b = req.body || {};
   if (b.cancel) { RA.cancel = true; return res.json({ ok: true }); }
   if (RA.running) return res.json({ running: true });
-  const coin = hist.coinOk(b.coin) && !COMM_SIDE.has(b.coin) ? b.coin : "BTC", size = Math.max(2, Math.min(4, Math.round(Number(b.size)) || 3));
+  const size = Math.max(2, Math.min(4, Math.round(Number(b.size)) || 3)), arr = (v) => (Array.isArray(v) ? v : []);
+  const coins = [...new Set(arr(b.coins))].filter((c) => hist.coinOk(c) && !COMM_SIDE.has(c)), mins = [...new Set(arr(b.mins).map((x) => Math.round(Number(x))))].filter((x) => x >= 1 && x <= 14), sides = [...new Set(arr(b.sides))].filter((x) => ["both", "yes", "no"].includes(x)), dayz = [...new Set(arr(b.dayz).map((x) => Math.round(Number(x))))].filter((x) => x >= 1 && x <= 365);
+  if (!coins.length || !mins.length || !sides.length || !dayz.length) return res.json({ error: "Pick at least one coin, minute, side and period." });
   const ok = (k) => KINDS[k] && !RA_SKIP.has(k), kinds = Array.isArray(b.kinds) && b.kinds.length ? [...new Set(b.kinds)].filter(ok) : Object.keys(KINDS).filter(ok), combos = [];
   if (kinds.length < 2) return res.json({ error: "Pick at least 2 kinds of bet." });
   const rec = (start, cur) => { if (cur.length >= 2) combos.push(cur.slice()); if (cur.length >= size) return; for (let i = start; i < kinds.length; i++) { cur.push(kinds[i]); rec(i + 1, cur); cur.pop(); } };
   rec(0, []);
-  const base = { coin, days: Math.max(1, Math.min(365, Number(b.days) || 90)), amount: 1000, minutes: [Math.max(1, Math.min(14, Number(b.min) || 5))], pct: 5, sides: ["yes", "no"].includes(b.side) ? b.side : "both", sizeMode: "fixed", fixed: 5, maxBet: 250, sl: 0, tp: null, kp: { wstreak: { lo: 20, hi: 80, n: Number(b.n) || 3, mode: b.mode === 1 ? 1 : 0 } }, stack: { on: false } };
-  Object.assign(RA, { running: true, cancel: false, done: 0, total: combos.length, err: null, res: null, t0: Date.now(), cfg: { coin, size, nk: kinds.length, days: base.days, min: base.minutes[0], side: base.sides } });
+  const sts = []; for (const coin of coins) for (const days of dayz) for (const min of mins) for (const side of sides) sts.push({ coin, days, min, side });
+  if (sts.length * combos.length > 60000) return res.json({ error: `That is ${sts.length * combos.length} tests, over the 60,000 limit. Pick fewer kinds, coins, minutes, sides or periods.` });
+  const kp = { wstreak: { lo: 20, hi: 80, n: Number(b.n) || 3, mode: b.mode === 1 ? 1 : 0 } };
+  Object.assign(RA, { running: true, cancel: false, done: 0, total: sts.length * combos.length, err: null, res: null, t0: Date.now(), cfg: { size, nk: kinds.length, settings: sts.length } });
   setTimeout(async () => {
     try {
-      const samples = samplesWith(coin); if (samples.length < 200) throw new Error("Not enough saved history yet for this coin.");
-      const top = [];
-      for (const ks of combos) {
+      const top = []; let ran = 0;
+      for (const st of sts) {
         if (RA.cancel) break;
-        const r = backtest(samples, { ...base, kinds: [], combo: { on: true, kinds: ks } });
-        RA.done++;
-        if (r.trades >= 20) { const c = r.curve || []; let oos = null; if (c.length > 2) { const cut = c[0][0] + 0.7 * (c[c.length - 1][0] - c[0][0]); let bl = c[0][1]; for (const x of c) if (x[0] <= cut) bl = x[1]; oos = r.end - bl; } top.push({ k: ks, trades: r.trades, win: r.winRate, pnl: r.pnl, oos }); if (top.length > 600) { top.sort((a, c2) => c2.pnl - a.pnl); top.length = 300; } }
-        if (RA.done % 5 === 0) await new Promise((r2) => setImmediate(r2));
+        const samples = samplesWith(st.coin); if (samples.length < 200) { RA.done += combos.length; continue; } // a coin without saved history is skipped
+        const base = { coin: st.coin, days: st.days, amount: 1000, minutes: [st.min], pct: 5, sides: st.side, sizeMode: "fixed", fixed: 5, maxBet: 250, sl: 0, tp: null, kp, stack: { on: false } };
+        for (const ks of combos) {
+          if (RA.cancel) break;
+          const r = backtest(samples, { ...base, kinds: [], combo: { on: true, kinds: ks } });
+          RA.done++; ran++;
+          if (r.trades >= 20) { const c = r.curve || []; let oos = null; if (c.length > 2) { const cut = c[0][0] + 0.7 * (c[c.length - 1][0] - c[0][0]); let bl = c[0][1]; for (const x of c) if (x[0] <= cut) bl = x[1]; oos = r.end - bl; } top.push({ k: ks, coin: st.coin, min: st.min, side: st.side, days: st.days, trades: r.trades, win: r.winRate, pnl: r.pnl, oos }); if (top.length > 600) { top.sort((a, c2) => c2.pnl - a.pnl); top.length = 300; } }
+          if (RA.done % 5 === 0) await new Promise((r2) => setImmediate(r2));
+        }
       }
-      top.sort((a, c) => c.pnl - a.pnl); RA.res = { at: Date.now(), cancelled: RA.cancel, tested: RA.done, rows: top.slice(0, 300) };
+      if (!ran && !RA.cancel) throw new Error("Not enough saved history yet for these coins.");
+      top.sort((a, c) => c.pnl - a.pnl); RA.res = { at: Date.now(), cancelled: RA.cancel, tested: ran, rows: top.slice(0, 300) };
     } catch (e) { RA.err = String(e.message || e); }
     RA.running = false;
   }, 50);
-  res.json({ running: true, total: combos.length });
+  res.json({ running: true, total: sts.length * combos.length });
 });
 app.get("/api/admin/combos/runall", users.requireOwner, (_req, res) => res.json({ running: RA.running, done: RA.done, total: RA.total, err: RA.err, cfg: RA.cfg, secs: RA.t0 ? Math.round(((RA.running ? Date.now() : (RA.res ? RA.res.at : Date.now())) - RA.t0) / 1000) : 0, res: RA.res }));
 app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
