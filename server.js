@@ -769,7 +769,7 @@ const runningBots = (uid) => { // names of the bots this user has running: follo
 // Admin P&L counts only what the bot did: markets the real bot actually bought into (filled orders in its log) after the account was created.
 let ledgerCache = { t: 0, by: new Map() };
 function botOrdersByUser() {
-  if (Date.now() - ledgerCache.t < 20000) return lbCache.by;
+  if (Date.now() - ledgerCache.t < 20000) return ledgerCache.by;
   const by = new Map(), seen = new Set(), add = (r) => { if (!r || !r.uid || !(r.filled > 0) || !r.ticker || !r.t) return; const k = [r.uid, r.t, r.ticker, r.tier].join("|"); if (seen.has(k)) return; seen.add(k); if (!by.has(r.uid)) by.set(r.uid, []); by.get(r.uid).push({ t: r.t, ticker: r.ticker }); };
   try { for (const line of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (line) try { add(JSON.parse(line)); } catch {} } } catch {}
   for (const [uid, c] of lives) for (const o of c.state.orders || []) add({ uid, ...o });
