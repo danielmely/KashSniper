@@ -36,7 +36,7 @@ export function cleanCfg(o = {}, base = PRESETS.trend15.cfg) {
   const kp = {}; for (const k of new Set([...Object.keys(base.kp || {}), ...Object.keys(o.kp || {})])) kp[k] = { ...(base.kp || {})[k], ...(o.kp || {})[k] };
   const n = normalize({ ...base, ...o, kp, minutes: o.minutes ?? base.minutes });
   const st = { on: false, z: 1.8, pct: 5, ...(base.stack || {}), ...(o.stack || {}) }, c = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
-  return { kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, slUsd: n.slUsd, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, qty: n.qty, tpAbs: n.tpAbs, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac };
+  return { combo: n.combo, kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, slUsd: n.slUsd, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, qty: n.qty, tpAbs: n.tpAbs, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac };
 }
 export function newState(start = 100, key = "trend15") {
   return { v: 1, mode: "preset", preset: key, cfg: cleanCfg({}, PRESETS[key].cfg), enabled: false, runDays: null, run: null, startBalance: start, cash: start, realized: 0, lots: [], trades: [], plans: {}, log: [], dailyLossPct: 10, day: { key: "", startEquity: start, pnl: 0, halted: false }, seq: 0 };
@@ -165,7 +165,13 @@ export function createBot({ adminOk = () => true, recFor, onChange = () => {}, o
   }
 
   // Preset / custom strategy: at each chosen minute, every chosen kind of bet is checked once; a kind bets at most once per market.
+  const kl = (k) => (k === "combo" ? "Combo: " + ((S.cfg.combo || {}).kinds || []).map((x) => KINDS[x].label).join(" + ") : KINDS[k].label);
   function presetPick(kind, mkt, m, q, sides) {
+    if (kind === "combo") { // every member kind must pick a bet, all on the same side (admin only)
+      const cb = S.cfg.combo; if (!cb || !cb.on || !adminOk()) return null; let side = null, tp = 0, rsi = null;
+      for (const mk of cb.kinds) { const pk = presetPick(mk, mkt, m, S.cfg.kp[mk], sides); if (!pk || (side && pk.side !== side)) return null; side = pk.side; if (!tp && pk.tp) tp = pk.tp; if (!rsi && pk.rsi) rsi = pk.rsi; }
+      return side ? { side, ...(tp ? { tp } : {}), ...(rsi ? { rsi } : {}) } : null;
+    }
     const ya = mkt.yesAsk, na = mkt.noAsk; if (!(ya > 0 && ya < 100 && na > 0 && na < 100)) return null;
     const ok = (side) => sides === "both" || sides === side, inb = (sp) => sp >= q.lo && sp <= q.hi, spOf = (side) => (side === "yes" ? ya : na) - SLIP;
     const fav = (ya + 100 - na) / 2 >= 50 ? "yes" : "no", dog = fav === "yes" ? "no" : "yes";
@@ -214,16 +220,16 @@ export function createBot({ adminOk = () => true, recFor, onChange = () => {}, o
     let stake = C.sizeMode === "fixed" ? C.fixed : (pct / 100) * equity();
     const z = (S.sz || {})[key] || { streak: 0, n: 0, w: 0 };
     if (C.sizing === "martingale") stake *= Math.pow(C.mgMult || 2, Math.min(z.streak, C.mgMax || 4)); // bigger after each loss in a row
-    else if (C.sizing === "kelly") { const pw = (z.w + unit * 30) / (z.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return note(now, `${KINDS[kind].label} at ${m} min: Kelly sizing sees no edge yet, so no bet.`); stake = equity() * Math.min(1, f * (C.kFrac || 0.25)); }
+    else if (C.sizing === "kelly") { const pw = (z.w + unit * 30) / (z.n + 30), f = (pw - unit) / (1 - unit); if (f <= 0) return note(now, `${kl(kind)} at ${m} min: Kelly sizing sees no edge yet, so no bet.`); stake = equity() * Math.min(1, f * (C.kFrac || 0.25)); }
     stake = Math.min(stake, C.maxBet, S.cash);
     const contracts = C.qty > 0 ? Math.min(C.qty, Math.floor(Math.min(S.cash, C.maxBet) / unit)) : Math.floor(stake / unit);
-    if (contracts < 1) return note(now, `${KINDS[kind].label} at ${m} min: stake $${stake.toFixed(2)} is less than one contract.`);
+    if (contracts < 1) return note(now, `${kl(kind)} at ${m} min: stake $${stake.toFixed(2)} is less than one contract.`);
     const fee = (contracts * feeC(ask)) / 100, cost = (contracts * ask) / 100 + fee;
-    if (cost > S.cash + 1e-9) return note(now, `${KINDS[kind].label} at ${m} min: not enough cash.`);
+    if (cost > S.cash + 1e-9) return note(now, `${kl(kind)} at ${m} min: not enough cash.`);
     const tpx = C.tp === null ? pk.tp || 0 : C.tp, tp = C.tpAbs > ask + 1 ? C.tpAbs : tpx && ask + tpx <= 99 ? ask + tpx : null, slc = C.slUsd > 0 ? Math.max(1, Math.round(C.slUsd * 100 / contracts)) : 0, slx = C.sl > 0 && slc > 0 ? Math.min(C.sl, slc) : C.sl > 0 ? C.sl : slc, sl = slx > 0 && ask - slx >= 1 ? ask - slx : 0;
     S.cash -= cost;
     S.lots.push({ id: ++S.seq, ticker: mkt.ticker, close: mkt.close, side: pk.side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, rsiX: pk.rsi ? pk.rsi.x : 0, rsiP: pk.rsi ? pk.rsi.p : 0, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
-    note(now, `Bought ${contracts} ${pk.side.toUpperCase()} at ${ask}¢ (${KINDS[kind].label}${key === "trend2" ? " 2nd bet" : ""}, ${m} min left).`);    try { onEntry({ ticker: mkt.ticker, close: mkt.close, side: pk.side, ask, tier: key, kind, minute: m }); } catch {}
+    note(now, `Bought ${contracts} ${pk.side.toUpperCase()} at ${ask}¢ (${kl(kind)}${key === "trend2" ? " 2nd bet" : ""}, ${m} min left).`);    try { onEntry({ ticker: mkt.ticker, close: mkt.close, side: pk.side, ask, tier: key, kind, minute: m }); } catch {}
   }
   function presetEntries(now, mkt, left) {
     const C = S.cfg;
@@ -234,7 +240,8 @@ export function createBot({ adminOk = () => true, recFor, onChange = () => {}, o
     }
     if (S.day.halted) return;
     const tiers = [];
-    for (const kind of C.kinds) {
+    if (C.combo && C.combo.on && C.combo.kinds.length >= 2) tiers.push({ kind: "combo", key: "combo", q: {}, pct: C.pct }); // a combo is one bet kind
+    else for (const kind of C.kinds) {
       tiers.push({ kind, key: kind, q: C.kp[kind], pct: C.pct });
       if (kind === "trend" && C.stack && C.stack.on) tiers.push({ kind, key: "trend2", q: { ...C.kp.trend, z: C.stack.z }, pct: C.stack.pct });
     }
@@ -245,7 +252,7 @@ export function createBot({ adminOk = () => true, recFor, onChange = () => {}, o
         if (plan.tried[key] || plan.placed[t.key] || S.lots.some((l) => l.ticker === mkt.ticker && (l.tier || l.kind) === t.key)) continue;
         plan.tried[key] = true;
         const pk = presetPick(t.kind, mkt, m, t.q, C.sides);
-        const nm = KINDS[t.kind].label + (t.key === "trend2" ? " 2nd bet" : "");
+        const nm = kl(t.kind) + (t.key === "trend2" ? " 2nd bet" : "");
         if (!pk) { note(now, `${nm} at ${m} min: no bet (conditions not met).`); continue; }
         plan.placed[t.key] = true; presetBuy(now, mkt, t.kind, m, pk, t.pct, t.key);
       }

@@ -797,7 +797,7 @@ function botBody(b,id){const st=b.stats,pnlPct=b.startBalance?b.pnl/b.startBalan
  <button class="btn2" onclick="if(confirm('Erase all paper trades and start over?'))botPost('/reset',{startBalance:+($('botStart_${id}').value)||100},'${id}')">Reset paper account</button></div></details>
  <div class="hint">Trades use live Kalshi prices: buys at the ask, sells at the bid, with fees. Results are the honest test of the strategy before any real money.</div>`}
 const pOpen=id=>(CFG.pOpen||{})[id]===true;
-const kindName=k=>(T_KINDS.find(t=>t[0]===k)||[0,k])[1];
+const kindName=k=>k==='combo'?'🧩 Combo':(T_KINDS.find(t=>t[0]===k)||[0,k])[1];
 function cfgLine(c){if(!c)return '';const kp=c.kp||{},bits=c.kinds.map(k=>kindName(k)+(k==='trend'&&kp.trend?' ≥'+kp.trend.z+'x':k==='gap'&&kp.gap?' ≥'+kp.gap.g+'¢':'')),st=c.stack&&c.stack.on?' + 2nd bet ≥'+c.stack.z+'x':'';
  return bits.join(' + ')+st+' · '+c.minutes.slice().sort((x,y)=>y-x).join(', ')+' min · '+(c.sizeMode==='fixed'?'$'+c.fixed+' a bet':c.pct+'% a bet')+(c.sides!=='both'?' · '+c.sides.toUpperCase()+' only':'')+(c.tp!==null&&c.tp>0?' · sell +'+c.tp+'¢':'')+(c.sl>0?' · stop −'+c.sl+'¢':'')}
 let renId=null;
@@ -857,15 +857,15 @@ function sweepLoad(){let x=null;try{x=JSON.parse(localStorage.getItem('kc_sweep_
 const KINDS_OK=['wstreak','favorite','longshot','trend','gap','flip','cheap','rsi','dip','panic','bb','macd','breakout','adx','level','volspike','vwap','flow','hourlvl','daylvl','engulf','pin','doji','struct','streak','macross','retest'];
 try{if(localStorage.getItem('kc_sweep_load')){let n=0;const iv=setInterval(()=>{n++;if(n>150){clearInterval(iv);window.__swHold=0;return}if(!document.getElementById('csheet')||typeof openCustom!=='function')return;clearInterval(iv);try{sweepLoad()}finally{window.__swHold=0}},100)}}catch(e){}
 function savedToTester(id){const m=S.bots[id]&&S.bots[id].meta;if(!m)return;const t=m.tester;
- CFG.tCoin=t.coin||'BTC';CFG.tDays=t.days||30;CFG.tAmt=t.amount||100;CFG.tKinds=(t.kinds||[]).slice();CFG.tMins=(t.minutes||[4]).slice();CFG.tPct=t.pct||5;
+ CFG.tCombo=!!(t.combo&&t.combo.on);CFG.tCoin=t.coin||'BTC';CFG.tDays=t.days||30;CFG.tAmt=t.amount||100;CFG.tKinds=(t.kinds||[]).slice();CFG.tMins=(t.minutes||[4]).slice();CFG.tPct=t.pct||5;
  CFG.tA={qty:t.qty,tpAbs:t.tpAbs,sizing:t.sizing||'',mgMult:t.mgMult,mgMax:t.mgMax,kFrac:t.kFrac,sides:t.sides,sizeMode:t.sizeMode,fixed:t.fixed,maxBet:t.maxBet,slip:t.slip,sl:t.sl||0,slUsd:t.slUsd||0,dayStop:t.dayStop||0,ddStop:t.ddStop||0,hrFrom:t.hrFrom,hrTo:t.hrTo,kp:JSON.parse(JSON.stringify(t.kp||{})),stack:{...(t.stack||{on:false})}};
  if(t.tp!==null&&t.tp!==undefined)CFG.tA.tp=t.tp;saveCfg();closePresets();openCustom();$('tAmt').value=CFG.tAmt;tControls();tAdv();tHist();tGo(0);$('csheet').scrollTo(0,0)}
 // Save bot (bottom of the Custom Bot page): keeps everything set in the tester under a name
 let saveOpen=false,saveMsg='';
-function saveDefName(){const c=tcfg(),a=CFG.tA||{},kp=a.kp||{},k=c.kinds.map(x=>kindName(x)+(x==='trend'&&(kp.trend||{}).z?' '+kp.trend.z+'x':'')).join(' + ')||'Bot';return (tCoin()==='BTC'?'':tCoin()+' ')+k+' '+c.mins.slice().sort((x,y)=>y-x).join(',')+'m'}
+function saveDefName(){const c=tcfg(),a=CFG.tA||{},kp=a.kp||{},k=c.kinds.map(x=>kindName(x)+(x==='trend'&&(kp.trend||{}).z?' '+kp.trend.z+'x':'')).join(' + ')||'Bot';return (tCoin()==='BTC'?'':tCoin()+' ')+(CFG.tCombo&&c.kinds.length>=2?'Combo ':'')+k+' '+c.mins.slice().sort((x,y)=>y-x).join(',')+'m'}
 function drawSave(){const b=$('savebox');if(!b)return;
  b.innerHTML=`<div class="card">${saveMsg?`<div class="small" style="margin-bottom:8px;color:var(--g)"><b>${esc(saveMsg)}</b></div>`:''}`+(saveOpen?`<div class="q label" style="font-weight:650">Name this bot</div><input class="mini" id="saveName" maxlength="40" value="${esc(saveDefName())}" aria-label="Bot name" onkeydown="if(event.key==='Enter')saveBot()"><div class="hint">Saves everything you have set in the tester: kinds of bets, minutes, bet size, price history, starting amount and all the fine tuning. It goes into <b>Preset Bots</b>, where it runs as its own paper bot and you can rename or delete it.</div><div style="display:grid;grid-template-columns:1fr 1fr;gap:8px"><button class="btn2" onclick="saveBot()"><b>Save</b></button><button class="btn2" onclick="saveOpen=false;drawSave()">Cancel</button></div>`:`<button class="btn2" style="margin-top:0;min-height:50px;font-weight:700" onclick="saveOpen=true;saveMsg='';drawSave();setTimeout(()=>{const i=$('saveName');if(i){i.focus();i.select()}},30)">💾 Save bot</button>${saveMsg?`<button class="btn2" onclick="closeCustom();openPresets()">Open Preset Bots</button>`:''}`)+`</div>`}
-async function saveBot(){const n=($('saveName')||{}).value,t=tPayload();if(t.combo){saveMsg='';alert('Combos can only be tested for now. Turn the Combo switch off to save these kinds as separate bots.');return}if(!t.kinds.length){saveMsg='';alert('Pick at least one kind of bet first.');return}
+async function saveBot(){const n=($('saveName')||{}).value,t=tPayload();if(!t.kinds.length){saveMsg='';alert('Pick at least one kind of bet first.');return}
  try{const r=await fetch('/api/saved',{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({name:n,tester:t})}),j=await r.json();
   if(!r.ok){alert(j.error||'Could not save.');return}
   saveOpen=false;saveMsg='Saved as "'+j.name+'". Find it in Preset Bots under My saved bots.';await botFetch()}catch(e){alert('Could not save. Check your connection.')}
@@ -876,7 +876,7 @@ function drawBot(){
  if(box.contains(document.activeElement)&&document.activeElement.tagName==='INPUT')return; // don't clobber typing
  const p=b.plan,st=b.stats;
  pStrat(b);
- const pre=b.mode==='preset',kn=pre&&b.cfg?b.cfg.kinds.map(k=>(T_KINDS.find(t=>t[0]===k)||[0,k])[1]).join(' + '):'',mn=pre&&b.cfg?b.cfg.minutes.slice().sort((x,y)=>y-x).join(', '):'',nm=pre?(b.preset&&b.presets&&b.presets[b.preset]?b.presets[b.preset].label:'Custom'):'Automatic';
+ const pre=b.mode==='preset',kn=pre&&b.cfg?(b.cfg.combo&&b.cfg.combo.on?'🧩 ':'')+b.cfg.kinds.map(k=>(T_KINDS.find(t=>t[0]===k)||[0,k])[1]).join(' + '):'',mn=pre&&b.cfg?b.cfg.minutes.slice().sort((x,y)=>y-x).join(', '):'',nm=pre?(b.preset&&b.presets&&b.presets[b.preset]?b.presets[b.preset].label:'Custom'):'Automatic';
  let status=!b.enabled?'Off. Turn it on and it watches each 15-minute Bitcoin market and trades paper money by the strategy.':pre?`On. <b>${esc(nm)}</b>: checks ${esc(kn||'no bet kinds')} at ${esc(mn)} min left in every market.${p&&p.bought?' Bought in this market.':''}`:!p?'On. Waiting for the next market.':p.skip?`This market: skipping (${esc(p.reason||'no plan')}).`:`This market: buy <b>${p.side.toUpperCase()}</b> at ${p.lo}¢ to ${p.hi===100?99:p.hi-1}¢ with <b>${p.minutes} min</b> left${p.parts>1?', in '+p.parts+' parts':''}.`;
  const tvb=$('tv_bot');if(tvb)tvb.textContent=(b.enabled?'On':'Off')+' · '+sgn(b.pnl);
  const open=!!CFG.botOpen,hc=$('hubC');if(hc){if(MODE==='crypto')hc.textContent=(b.enabled?'Paper bot on':'Paper bot off')+' · '+sgn(b.pnl);else{const n=Object.keys(S.bots||{}).filter(k=>k!=='custom'&&S.bots[k].meta&&S.bots[k].meta.saved&&inMode((S.bots[k].meta.tester&&S.bots[k].meta.tester.coin)||'BTC')).length;hc.textContent=n+' saved bot'+(n===1?'':'s')}}
@@ -953,7 +953,7 @@ function pStack(o){pCfg({stack:o})}
 function pKind(k){const c=S.bot.cfg.kinds.slice(),i=c.indexOf(k);if(i>=0)c.splice(i,1);else c.push(k);pCfg({kinds:c})}
 function pMin(v){const c=S.bot.cfg.minutes.slice(),i=c.indexOf(v);if(i>=0){if(c.length>1)c.splice(i,1)}else if(c.length<6)c.push(v);else return;pCfg({minutes:c})}
 function pKp(kd,k,v){if(v==='')return;pCfg({kp:{[kd]:{[k]:+v}}})}
-function pToTester(){const C=S.bot.cfg;CFG.tKinds=C.kinds.slice();CFG.tMins=C.minutes.slice();CFG.tPct=C.pct;CFG.tA={sides:C.sides,sizeMode:C.sizeMode,fixed:C.fixed,maxBet:C.maxBet,tp:C.tp,sl:C.sl,slUsd:C.slUsd,kp:JSON.parse(JSON.stringify(C.kp)),stack:{...C.stack}};if(C.tp===null)delete CFG.tA.tp;saveCfg();closePaper();tControls();tAdv();tGo(0);$('csheet').scrollTo(0,0)}
+function pToTester(){const C=S.bot.cfg;CFG.tCombo=!!(C.combo&&C.combo.on);CFG.tKinds=C.kinds.slice();CFG.tMins=C.minutes.slice();CFG.tPct=C.pct;CFG.tA={sides:C.sides,sizeMode:C.sizeMode,fixed:C.fixed,maxBet:C.maxBet,tp:C.tp,sl:C.sl,slUsd:C.slUsd,kp:JSON.parse(JSON.stringify(C.kp)),stack:{...C.stack}};if(C.tp===null)delete CFG.tA.tp;saveCfg();closePaper();tControls();tAdv();tGo(0);$('csheet').scrollTo(0,0)}
 
 // ---- Bot tester ----
 const ADM=()=>document.body.classList.contains('isadm');

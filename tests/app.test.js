@@ -112,6 +112,16 @@ test("a combo bets only when every chosen kind picks the same side", () => {
   assert.match(c0.perKind[0].label, /Combo/);
   assert.equal(run(["favorite"], { on: true, kinds: ["wstreak"] }).trades, fav.trades, "a one-member combo is ignored");
 });
+test("a combo bot bets only when every kind in the combo agrees, and only for the admin", async () => {
+  const bm = await import("../bot.js"), now = 1.8e12, mkt = (ya) => ({ ticker: "KXBTC15M-T" + ya, close: now + 297000, yesAsk: ya, noAsk: 100 - ya + 2, spot: 100, target: 100, vol: 0.001 });
+  const cfg = { kinds: ["favorite", "dip"], minutes: [5], combo: { on: true, kinds: ["favorite", "dip"] }, kp: { favorite: { lo: 1, hi: 99 }, dip: { lo: 1, hi: 99 } }, sizeMode: "fixed", fixed: 5, sides: "both" };
+  const run = (c, admin, ya) => { const b = bm.createBot({ adminOk: () => admin, state: bm.newState(100) }); b.setStrategy({ mode: "preset", cfg: c }); b.setEnabled(true); b.step(now, mkt(ya)); return b.state.lots; };
+  assert.equal(run(cfg, true, 70).length, 1, "both kinds agree on YES, so one combo bet");
+  assert.equal(run(cfg, true, 70)[0].kind, "combo");
+  assert.equal(run(cfg, true, 30).length, 0, "favorite says NO and dip says YES, so no bet");
+  assert.equal(run(cfg, false, 70).length, 0, "a standard user's combo never bets");
+  assert.equal(run({ ...cfg, combo: { on: false, kinds: [] } }, true, 30).length >= 1, true, "without the combo each kind bets on its own");
+});
 test("the streak-only sweep tests every run length and mode, and the normal sweep leaves streak bets out", async () => {
   const { runSweep } = await import("../sweep.js"), W = 900, now = Date.now(), base = Math.floor(now / 1000 / W) * W - 3000 * W, S = [];
   let x = 1; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
