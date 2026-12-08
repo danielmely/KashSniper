@@ -2,8 +2,9 @@
 // Robustness: the window is split into an older and a recent half, and the newest 30% is scored on its own as a held-back test. A combo only counts as "holds up" if BOTH halves AND the held-back 30% profit, so one lucky stretch can't win.
 import { backtest, KINDS } from "./backtest.js";
 const DAY = 86400000, MIN_TRADES = 60;
-export async function runSweep(samplesOf, coins, { days = 365, now = Date.now(), onProgress = () => {} } = {}) {
-  const rows = [], kinds = Object.keys(KINDS), sides = ["both", "yes", "no"], mins = Array.from({ length: 14 }, (_, i) => i + 1);
+// admin-only kinds (the 15-minute streak) are left out of the normal sweep: they have their own test on the Streaks page
+export async function runSweep(samplesOf, coins, { days = 365, now = Date.now(), onProgress = () => {}, kinds: only = null } = {}) {
+  const rows = [], kinds = only || Object.keys(KINDS).filter((k) => !KINDS[k].admin), sides = ["both", "yes", "no"], mins = Array.from({ length: 14 }, (_, i) => i + 1);
   const base = { amount: 1000, sizeMode: "fixed", fixed: 5, maxBet: 250 }; // same $5 per bet everywhere so results compare fairly
   const variants = (kind) => (kind === "wstreak" ? [2, 3, 4, 5, 6].flatMap((n) => [0, 1].map((mode) => ({ n, mode }))) : [null]); // streak bets: every run length, continue or reverse
   let done = 0; const total = coins.length * kinds.reduce((a, k) => a + variants(k).length, 0) * sides.length * mins.length;

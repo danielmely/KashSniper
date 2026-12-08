@@ -558,6 +558,8 @@ import { runSweep } from "./sweep.js";
 let SWEEP = { running: false, p: 0, res: null, err: null };
 try { SWEEP.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep.json"), "utf8")); } catch {}
 const COMM_SW = ["WTI", "BRENT", "NATGAS", "GOLD", "SILVER", "COPPER", "PLATINUM", "PALLADIUM"], swMode = (q) => (q === "comm" ? "comm" : "crypto");
+const STKW = { running: false, p: 0, res: null, err: null }; // the 15-minute streak test (own file, own button on the Streaks page)
+try { STKW.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep-streak.json"), "utf8")); } catch {}
 const SWK = { crypto: SWEEP, comm: { running: false, p: 0, res: null, err: null } };
 try { SWK.comm.res = JSON.parse(fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "sweep-comm.json"), "utf8")); } catch {}
 function startSweep(mode) {
@@ -829,7 +831,7 @@ hist.setOnKeep((r) => {
 // ---- 15-minute streak alerts (admin only): a note when a coin's last N windows all went the same way ----
 import * as stk from "./streak.js";
 const SA_FILE = () => path.join(process.env.DATA_DIR || "./data", "streakalert.json");
-let SA = { on: true, n: 5, coins: ["BTC", "ETH"], sent: {} };
+let SA = { on: true, n: 5, coins: ["BTC", "ETH"], sent: {}, log: [] };
 try { SA = { ...SA, ...JSON.parse(fs.readFileSync(SA_FILE(), "utf8")) }; } catch {}
 const saSave = () => { try { fs.mkdirSync(path.dirname(SA_FILE()), { recursive: true }); fs.writeFileSync(SA_FILE(), JSON.stringify(SA)); } catch {} };
 const saNow = () => Object.keys(hist.COINS).map((c) => { const r = stk.streakNow((t) => stk.resultOf(c, t), stk.nextClose()); return { coin: c, label: hist.COINS[c].label, len: r.len, dir: r.dir }; });
@@ -842,10 +844,22 @@ async function streakTick() {
     const key = c + r.dir + r.len + ":" + nc; if (SA.sent[key]) continue; SA.sent[key] = 1;
     const st = stk.contStats(c, r.dir, r.len), up = r.dir === "up", close = new Date(nc * 1000).toLocaleTimeString("en-US", { timeZone: "America/New_York", hour: "numeric", minute: "2-digit" });
     const text = `${hist.COINS[c].label}: ${r.len} straight ${up ? "ups 🟢" : "downs 🔻"}${r.len >= 7 ? " 🔥" : ""}\nThe next 15-minute market closes at ${close} ET.` + (st.n >= 20 ? `\nSaved history: after ${r.len}+ ${up ? "ups" : "downs"} in a row the next window ${up ? "went up" : "went down"} ${Math.round(st.cont * 100)}% of the time (${st.n} times).` : "");
+    (SA.log || (SA.log = [])).push({ t: Date.now(), coin: c, dir: r.dir, len: r.len }); if (SA.log.length > 40) SA.log.splice(0, SA.log.length - 40);
     for (const o of users.userList()) if (users.isOwner(o.uid)) { dm.send(o.uid, text, { from: "Streak alert", quiet: true }); tg.send(o.uid, null, text); }
   }
   const ks = Object.keys(SA.sent); if (ks.length > 300) for (const k of ks.slice(0, ks.length - 200)) delete SA.sent[k]; saSave();
 }
+app.post("/api/admin/streak/test", users.requireOwner, (req, res) => {
+  if (!STKW.running) { STKW.running = true; STKW.p = 0; STKW.err = null;
+    setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c) && hist.samplesFor(c).length > 200); if (!coins.length) throw new Error("Not enough saved history yet. Let the price history finish downloading first."); const r = await runSweep(samplesWith, coins, { days: 365, kinds: ["wstreak"], onProgress: (p) => { STKW.p = p; } }); STKW.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", "sweep-streak.json"), JSON.stringify(r)); } catch {} } catch (e) { STKW.err = String(e.message || e).slice(0, 160); } STKW.running = false; }, 0); }
+  res.json({ running: true });
+});
+app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
+  const nc = stk.nextClose(), codes = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c));
+  res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
+    coins: codes.map((c) => { const r = stk.streakNow((t) => stk.resultOf(c, t), nc, 20); return { code: c, label: hist.COINS[c].label, len: r.len, dir: r.dir, last: stk.lastWindows(c, 24, nc), stats: stk.runStats(c) }; }),
+    test: { running: STKW.running, p: STKW.p, err: STKW.err, at: STKW.res ? STKW.res.at : 0, days: STKW.res ? STKW.res.days : 0, tested: STKW.res ? STKW.res.tested : 0, rows: STKW.res ? STKW.res.all.map((x) => ({ coin: x.coin, n: x.vr ? x.vr.n : 0, mode: x.vr ? x.vr.mode : 0, side: x.side, min: x.min, trades: x.trades, win: x.win, pnl: x.pnl, roi: x.roi, oos: x.oos, holds: x.holds })).sort((a, b) => (b.holds - a.holds) || (b.pnl - a.pnl)).slice(0, 800) : [] } });
+});
 app.get("/api/admin/streak", users.requireOwner, (req, res) => res.json({ on: SA.on, n: SA.n, coins: SA.coins, all: Object.entries(hist.COINS).map(([k, v]) => ({ code: k, label: v.label })), now: saNow() }));
 app.post("/api/admin/streak", users.requireOwner, (req, res) => { const b = req.body || {}; if (typeof b.on === "boolean") SA.on = b.on; if (b.n !== undefined) SA.n = Math.max(2, Math.min(10, Math.round(Number(b.n)) || 5)); if (Array.isArray(b.coins)) SA.coins = b.coins.filter((c) => hist.coinOk(c)); saSave(); res.json({ ok: true, on: SA.on, n: SA.n, coins: SA.coins }); });
 function ownerTg(text) { try { for (const o of users.userList()) if (users.isOwner(o.uid)) tg.send(o.uid, null, text); } catch {} }

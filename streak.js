@@ -21,3 +21,17 @@ export async function refreshLive(coins = Object.keys(COINS)) {
 export const nextClose = (nowSec = Date.now() / 1000) => Math.floor(nowSec / WIN) * WIN + WIN;
 // how often the next window kept the run going, over everything saved (for the alert text)
 export function contStats(coin, dir, len) { let n = 0, c = 0; const get = (t) => resultOf(coin, t), up = dir === "up"; for (const t of histIdx(coin).keys()) { if (windowDir(get, t, len) !== dir) continue; n++; if (get(t) === up) c++; } return { n, cont: n ? c / n : null }; }
+// for every run length 2..8: how often the next window went the same way as the run (up runs and down runs), over everything saved. One pass, cached briefly.
+const rsCache = {};
+export function runStats(coin) {
+  const c = rsCache[coin]; if (c && Date.now() - c.t < 300000) return c.v;
+  const m = histIdx(coin), ks = [...m.keys()].sort((a, b) => a - b), out = []; for (let l = 2; l <= 8; l++) out.push({ len: l, up: { n: 0, c: 0 }, down: { n: 0, c: 0 } });
+  let run = 0, dir = null, prev = null;
+  for (const t of ks) {
+    const w = m.get(t); if (prev !== null && t - prev !== WIN) { run = 0; dir = null; } // a gap in the history breaks the run
+    if (run >= 2) for (let l = 2; l <= Math.min(8, run); l++) { const o = out[l - 2][dir]; o.n++; if (w === (dir === "up")) o.c++; }
+    const d = w ? "up" : "down"; if (d === dir) run++; else { dir = d; run = 1; } prev = t;
+  }
+  const v = out.map((o) => ({ len: o.len, up: { n: o.up.n, cont: o.up.n ? o.up.c / o.up.n : null }, down: { n: o.down.n, cont: o.down.n ? o.down.c / o.down.n : null } })); rsCache[coin] = { t: Date.now(), v }; return v;
+}
+export const lastWindows = (coin, n = 24, nc = nextClose()) => { const a = []; for (let i = n; i >= 1; i--) { const w = resultOf(coin, nc - WIN * i); a.push(w === undefined ? null : w); } return a; };

@@ -102,3 +102,13 @@ test("the 15-minute streak bet backtests, sides follow the mode, and only on kno
   assert.ok(a.pnl !== b.pnl, "opposite modes should not give the same result");
   assert.ok(bt.KINDS.wstreak.admin, "must be admin only");
 });
+test("the streak-only sweep tests every run length and mode, and the normal sweep leaves streak bets out", async () => {
+  const { runSweep } = await import("../sweep.js"), W = 900, now = Date.now(), base = Math.floor(now / 1000 / W) * W - 3000 * W, S = [];
+  let x = 1; const rnd = () => ((x = (x * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 3000; i++) { const b = new Float32Array(31).fill(100), p = new Uint8Array(16).fill(50); S.push({ cat: "Crypto", close: base + i * W, won: rnd() < 0.5, tg: 100, b, p, asset: "BTC" }); }
+  const r = await runSweep(() => S, ["BTC"], { days: 30, now, kinds: ["wstreak"] });
+  assert.ok(r.all.length > 0 && r.all.every((x) => x.kind === "wstreak" && x.vr && x.vr.n >= 2 && x.vr.n <= 6));
+  assert.ok(new Set(r.all.map((x) => x.vr.mode)).size === 2 || r.all.length < 5, "both modes should appear");
+  const r2 = await runSweep(() => S, ["BTC"], { days: 30, now });
+  assert.ok(!r2.all.some((x) => x.kind === "wstreak"), "the normal sweep must not include streak bets");
+});
