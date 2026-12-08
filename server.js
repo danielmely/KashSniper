@@ -695,6 +695,29 @@ app.get("/api/live/marks", users.requireUser, wrap(async (req, res) => { // live
   }
   res.json(out);
 }));
+// Real-money results of each preset bot (joined from the order ledger and Kalshi's settled markets), shown next to the bot's simulated numbers
+const botLedgerMemo = { sig: "", by: new Map() };
+function botsByTicker(uid) { // uid -> ticker -> Set(bot ids)
+  try {
+    const st = fs.statSync(LEDGER()), sig = st.size + ":" + st.mtimeMs;
+    if (botLedgerMemo.sig !== sig) { const by = new Map(); for (const ln of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (!ln) continue; let r; try { r = JSON.parse(ln); } catch { continue; } if (!r.uid || !r.ticker || !r.bot) continue; if (!by.has(r.uid)) by.set(r.uid, new Map()); const m = by.get(r.uid); if (!m.has(r.ticker)) m.set(r.ticker, new Set()); m.get(r.ticker).add(r.bot); } botLedgerMemo.sig = sig; botLedgerMemo.by = by; }
+  } catch { return new Map(); }
+  return botLedgerMemo.by.get(uid) || new Map();
+}
+app.get("/api/live/bybot", users.requireUser, wrap(async (req, res) => {
+  if (!users.hasKalshiKey(req.uid)) return res.json({ bots: {} });
+  let rows = []; try { rows = await liveFor(req.uid).settled(); } catch {}
+  const tk = botsByTicker(req.uid), live = liveFor(req.uid).state, num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; }, out = {};
+  const botOf = new Map(); for (const o of live.orders || []) if (o.ticker && o.bot && !botOf.has(o.ticker)) botOf.set(o.ticker, new Set([o.bot]));
+  for (const r of rows) {
+    if (!(num(r.fees_paid_dollars) || num(r.realized_pnl_dollars) || num(r.total_traded_dollars))) continue;
+    const bs = tk.get(r.ticker) || botOf.get(r.ticker); if (!bs || !bs.size) continue;
+    const pnl = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars), share = 1 / bs.size;
+    for (const b of bs) { const x = out[b] || (out[b] = { n: 0, wins: 0, pnl: 0 }); x.n += share; if (pnl > 0) x.wins += share; x.pnl += pnl * share; }
+  }
+  for (const b of Object.keys(out)) { out[b].n = Math.round(out[b].n); out[b].wins = Math.round(out[b].wins); out[b].pnl = Math.round(out[b].pnl * 100) / 100; }
+  res.json({ bots: out });
+}));
 app.get("/api/live", users.requireUser, wrap(async (req, res) => res.json({ ...(await liveFor(req.uid).view()), bots: liveBots(req.uid), keysEnabled: users.keysEnabled(), sub: { ...users.subInfo(req.uid), appToken: users.appToken(req.uid), price: "$4.99", period: "month", stripe: stripe.enabled() } })));
 const newsView = (uid) => { const c = users.getNewsBlock(uid); return { ...c, owner: users.isOwner(uid), paid: users.isSubscribed(uid), today: cal.todayET(), reason: cal.newsReason({ on: true, scope: c.scope }), blockedNow: !!(c.on && cal.newsReason(c)) }; };
 app.get("/api/me/newsblock", users.requireUser, (req, res) => res.json(newsView(req.uid)));
@@ -725,7 +748,7 @@ const runningBots = (uid) => { // names of the bots this user has running: follo
 // Admin P&L counts only what the bot did: markets the real bot actually bought into (filled orders in its log) after the account was created.
 let ledgerCache = { t: 0, by: new Map() };
 function botOrdersByUser() {
-  if (Date.now() - ledgerCache.t < 20000) return ledgerCache.by;
+  if (Date.now() - ledgerCache.t < 20000) return lbCache.by;
   const by = new Map(), seen = new Set(), add = (r) => { if (!r || !r.uid || !(r.filled > 0) || !r.ticker || !r.t) return; const k = [r.uid, r.t, r.ticker, r.tier].join("|"); if (seen.has(k)) return; seen.add(k); if (!by.has(r.uid)) by.set(r.uid, []); by.get(r.uid).push({ t: r.t, ticker: r.ticker }); };
   try { for (const line of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (line) try { add(JSON.parse(line)); } catch {} } } catch {}
   for (const [uid, c] of lives) for (const o of c.state.orders || []) add({ uid, ...o });
