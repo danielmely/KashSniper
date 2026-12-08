@@ -1313,7 +1313,7 @@ app.use(express.static("public", { maxAge: 0, setHeaders: (res) => res.set("Cach
 // ---- health: which settings are in place (yes/no only, never the values) ----
 function storageCheck() {
   const dir = process.env.DATA_DIR || "./data";
-  try { fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, ".write-test"); fs.writeFileSync(f, String(Date.now())); fs.unlinkSync(f); return { dir, writable: true }; } catch (e) { return { dir, writable: false, error: String(e.code || e.message).slice(0, 40) }; }
+  try { fs.mkdirSync(dir, { recursive: true }); const f = path.join(dir, ".write-test"); fs.writeFileSync(f, String(Date.now())); fs.unlinkSync(f); let onRoot = false; try { onRoot = fs.statSync(dir).dev === fs.statSync("/").dev; } catch {} return { dir, writable: true, onRoot }; } catch (e) { return { dir, writable: false, error: String(e.code || e.message).slice(0, 40) }; }
 }
 let kHealth = { at: 0, v: null };
 async function kalshiKeyHealth() {
@@ -1347,7 +1347,7 @@ export { app };
 if (process.argv[1]?.endsWith("server.js")) {
   const PORT = process.env.PORT || 3000;
   app.listen(PORT, () => console.log("KashCow on " + PORT));
-  { const st = storageCheck(); console.log("data folder:", st.dir, st.writable ? "(writable)" : "NOT WRITABLE " + st.error, "| keys:", users.keysEnabled(), "| stripe:", stripe.enabled(), "| subscription required:", users.subRequired()); }
+  { const st = storageCheck(); console.log("data folder:", st.dir, st.writable ? "(writable)" + (st.onRoot ? " WARNING: this looks like temporary storage, so history, accounts and bots are lost on every deploy; attach a volume and set DATA_DIR to it" : "") : "NOT WRITABLE " + st.error, "| keys:", users.keysEnabled(), "| stripe:", stripe.enabled(), "| subscription required:", users.subRequired()); }
   cal.start();
   const loaded = hist.load();
   console.log("history from disk:", loaded);

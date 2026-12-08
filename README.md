@@ -7,7 +7,7 @@ Enter your money and the time left on a bet. KashCow gives ONE strategy: which s
 - `server.js` serves `/api/strategy?money=&hours=&cat=` and `/api/status`, lists live Kalshi bets that fit, and checks Bitcoin bets against Coinbase.
 - `public/index.html` is the one-screen mobile UI.
 
-Run: `npm install && npm start`. The Kalshi crypto history is downloaded once when the app starts and kept in memory until it closes (no refresh while it runs; a restart downloads it again, retrying if Kalshi rate-limits). Set `HISTORY_PERSIST=1` plus `DATA_DIR` on a volume to keep a disk copy instead.
+Run: `npm install && npm start`. The Kalshi crypto history is downloaded once when the app starts and kept in memory until it closes (no refresh while it runs; a restart downloads it again, retrying if Kalshi rate-limits). The history is saved in `DATA_DIR` (needs a volume to survive deploys) so a restart only downloads what is new; set `HISTORY_PERSIST=0` to keep it in memory only.
 
 ## Scope: 15-minute crypto markets
 History (minute-by-minute prices for the last 15 minutes before close), live markets and strategy use only Kalshi's Crypto `fifteen_min` series. Time options are 1-14 minutes, or "Live", which follows the open Bitcoin market (KXBTC15M). `/api/live` returns its target, time left, YES/NO prices, Coinbase spot and model value (refreshed every 3s). Significance uses event-clustered standard errors. Cache v3.

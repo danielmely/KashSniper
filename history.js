@@ -116,9 +116,8 @@ async function getJson(url) {
 
 export const feeds = { getJson }; // overridable in tests
 
-// By default the history lives in memory only: downloaded once when the app starts, kept until it closes, downloaded again on the next start.
-// Set HISTORY_PERSIST=1 (and DATA_DIR on a volume) to keep a disk copy between restarts instead.
-const PERSIST = process.env.HISTORY_PERSIST === "1";
+// The history is saved in DATA_DIR after each download, so a restart (or deploy, with a volume) only downloads the markets that settled since.
+const PERSIST = process.env.HISTORY_PERSIST !== "0"; // saved by default: a restart then only downloads what is new (set HISTORY_PERSIST=0 to keep it in memory only)
 export function save() {
   if (!PERSIST) return;
   try {
