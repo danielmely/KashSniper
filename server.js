@@ -856,7 +856,7 @@ app.post("/api/admin/streak/test", users.requireOwner, (req, res) => {
   res.json({ running: true });
 });
 // Combos "Run all" (admin only): tests every combination of 2..N bet kinds on one coin in the background, one combo at a time so the server stays responsive.
-const RA = { running: false, cancel: false, done: 0, total: 0, err: null, res: null, t0: 0, cfg: null };
+const RA = { msPerDay: 0.1, running: false, cancel: false, done: 0, total: 0, err: null, res: null, t0: 0, cfg: null };
 const RA_SKIP = new Set(["wstreak", "volspike", "vwap", "flow", "hourlvl", "daylvl"]); // these need volume/level data
 app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   const b = req.body || {};
@@ -870,9 +870,9 @@ app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   const rec = (start, cur) => { if (cur.length >= 2) combos.push(cur.slice()); if (cur.length >= size) return; for (let i = start; i < kinds.length; i++) { cur.push(kinds[i]); rec(i + 1, cur); cur.pop(); } };
   rec(0, []);
   const sts = []; for (const coin of coins) for (const days of dayz) for (const min of mins) for (const side of sides) sts.push({ coin, days, min, side });
-  if (sts.length * combos.length > 60000) return res.json({ error: `That is ${sts.length * combos.length} tests, over the 60,000 limit. Pick fewer kinds, coins, minutes, sides or periods.` });
+  if (sts.length * combos.length > 500000) return res.json({ error: `That is ${sts.length * combos.length} tests, over the 500,000 limit. Pick fewer kinds, coins, minutes, sides or periods.` });
   const kp = { wstreak: { lo: 20, hi: 80, n: Number(b.n) || 3, mode: b.mode === 1 ? 1 : 0 } };
-  Object.assign(RA, { running: true, cancel: false, done: 0, total: sts.length * combos.length, err: null, res: null, t0: Date.now(), cfg: { size, nk: kinds.length, settings: sts.length } });
+  Object.assign(RA, { work: 0, running: true, cancel: false, done: 0, total: sts.length * combos.length, err: null, res: null, t0: Date.now(), cfg: { size, nk: kinds.length, settings: sts.length } });
   setTimeout(async () => {
     try {
       const top = []; let ran = 0;
@@ -883,7 +883,7 @@ app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
         for (const ks of combos) {
           if (RA.cancel) break;
           const r = backtest(samples, { ...base, kinds: [], combo: { on: true, kinds: ks } });
-          RA.done++; ran++;
+          RA.done++; ran++; RA.work += st.days; if (ran % 25 === 0) { const el = Date.now() - RA.t0; if (RA.work > 0 && el > 500) RA.msPerDay = el / RA.work; }
           if (r.trades >= 20) { const c = r.curve || []; let oos = null; if (c.length > 2) { const cut = c[0][0] + 0.7 * (c[c.length - 1][0] - c[0][0]); let bl = c[0][1]; for (const x of c) if (x[0] <= cut) bl = x[1]; oos = r.end - bl; } top.push({ k: ks, coin: st.coin, min: st.min, side: st.side, days: st.days, trades: r.trades, win: r.winRate, pnl: r.pnl, oos }); if (top.length > 600) { top.sort((a, c2) => c2.pnl - a.pnl); top.length = 300; } }
           if (RA.done % 5 === 0) await new Promise((r2) => setImmediate(r2));
         }
@@ -895,7 +895,20 @@ app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   }, 50);
   res.json({ running: true, total: sts.length * combos.length });
 });
-app.get("/api/admin/combos/runall", users.requireOwner, (_req, res) => res.json({ running: RA.running, done: RA.done, total: RA.total, err: RA.err, cfg: RA.cfg, secs: RA.t0 ? Math.round(((RA.running ? Date.now() : (RA.res ? RA.res.at : Date.now())) - RA.t0) / 1000) : 0, res: RA.res }));
+app.get("/api/admin/combos/runall", users.requireOwner, (_req, res) => res.json({ msPerDay: RA.msPerDay, running: RA.running, done: RA.done, total: RA.total, err: RA.err, cfg: RA.cfg, secs: RA.t0 ? Math.round(((RA.running ? Date.now() : (RA.res ? RA.res.at : Date.now())) - RA.t0) / 1000) : 0, res: RA.res }));
+// Saved combos (admin only): combos the admin chose to keep on the Combos page, with their settings and the results when saved.
+const CS_FILE = () => path.join(process.env.DATA_DIR || "./data", "combos-saved.json");
+let CS = []; try { CS = JSON.parse(fs.readFileSync(CS_FILE(), "utf8")); if (!Array.isArray(CS)) CS = []; } catch {}
+const csSave = () => { try { fs.mkdirSync(path.dirname(CS_FILE()), { recursive: true }); fs.writeFileSync(CS_FILE(), JSON.stringify(CS)); } catch {} };
+app.get("/api/admin/combos/saved", users.requireOwner, (_req, res) => res.json({ list: CS }));
+app.post("/api/admin/combos/saved", users.requireOwner, (req, res) => {
+  const b = req.body || {}, k = [...new Set(Array.isArray(b.k) ? b.k : [])].filter((x) => KINDS[x] && x !== "wstreak").slice(0, 4);
+  if (k.length < 2 || !hist.coinOk(b.coin) || !["both", "yes", "no"].includes(b.side)) return res.status(400).json({ error: "Not a valid combo." });
+  const e = { id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), k, coin: b.coin, min: Math.max(1, Math.min(14, Math.round(Number(b.min)) || 5)), side: b.side, days: Math.max(1, Math.min(365, Math.round(Number(b.days)) || 90)), trades: Number(b.trades) || 0, win: b.win == null ? null : Number(b.win), pnl: Number(b.pnl) || 0, oos: b.oos == null ? null : Number(b.oos), at: Date.now() };
+  const key = (x) => [...x.k].sort().join("+") + "|" + x.coin + "|" + x.min + "|" + x.side + "|" + x.days;
+  CS = CS.filter((x) => key(x) !== key(e)); CS.unshift(e); if (CS.length > 200) CS.length = 200; csSave(); res.json({ list: CS });
+});
+app.post("/api/admin/combos/saved/delete", users.requireOwner, (req, res) => { CS = CS.filter((x) => x.id !== (req.body && req.body.id)); csSave(); res.json({ list: CS }); });
 app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
   const nc = stk.nextClose(), codes = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c));
   res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
