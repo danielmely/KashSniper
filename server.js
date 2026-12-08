@@ -516,7 +516,7 @@ const btCache = new Map(); // identical settings on identical history give the i
 app.get("/api/backtest", (req, res) => {
   let o = {}; try { o = JSON.parse(String(req.query.p || "{}")) || {}; } catch {}
   { const u = users.optUid(req); if (!u || !users.isOwner(u)) o.kinds = (Array.isArray(o.kinds) ? o.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin)); } // admin-only kinds stay out of everyone else's tester
-  const coin = hist.coinOk(o.coin) ? o.coin : "BTC", samples = samplesWith(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
+  const coin = coinFor(o.coin, users.optUid(req)), samples = samplesWith(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
   let r = btCache.get(key);
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }
   const needs = (Array.isArray(o.kinds) ? o.kinds : []).some((k) => EXTRA_KINDS.includes(k)), have = needs ? samples.filter((x) => x.v).length : 0;
@@ -564,7 +564,7 @@ app.get("/api/calc/match", users.requireUser, (req, res) => {
   const W = SWK.crypto, r = W.res;
   if (!W.running && (!r || !r.all || !r.all.some((x) => x.oos != null) || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto");
   const ok = r && r.all && r.all.some((x) => x.awr != null && x.oos != null);
-  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null && x.oos != null && (users.isOwner(req.uid) || !(KINDS[x.kind] && KINDS[x.kind].admin))).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds, oos: x.oos, oosN: x.oosN })) : [] });
+  res.json({ running: W.running, p: W.p, err: W.err, at: r ? r.at : 0, rows: ok ? r.all.filter((x) => x.awr != null && x.oos != null && (users.isOwner(req.uid) || (!(KINDS[x.kind] && KINDS[x.kind].admin) && !COMM_SIDE.has(x.coin)))).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, awr: x.awr, ddb: x.ddb, ab: x.ab, aw: x.aw, roi: x.roi, holds: x.holds, oos: x.oos, oosN: x.oosN })) : [] });
 });
 app.post("/api/admin/sweep", users.requireOwner, (req, res) => { // one sweep per app side: crypto coins on the crypto side, commodities on the commodities side
   const mode = swMode((req.body || {}).mode || req.query.mode), W = SWK[mode];
@@ -1141,7 +1141,8 @@ app.delete("/api/kalshi/connect", users.requireUser, wrap(async (req, res) => {
   const c = liveFor(req.uid); try { await c.kill(); } catch {} // switch off and cancel resting orders while the key still works
   users.clearKalshiKey(req.uid); res.json({ ok: true });
 }));
-const coinOf = (req) => { const c = String((req.query && req.query.coin) || (req.body && req.body.coin) || "BTC"); return hist.coinOk(c) ? c : "BTC"; };
+const coinFor = (c, uid) => (hist.coinOk(c) && (!COMM_SIDE.has(c) || (!!uid && users.isOwner(uid))) ? c : "BTC"); // gold, silver and the commodity coins are for the admin account only
+const coinOf = (req) => coinFor(String((req.query && req.query.coin) || (req.body && req.body.coin) || "BTC"), users.optUid(req));
 app.post("/api/backtest/history", (req, res) => { const c = coinOf(req); hist.deepRunFor(c, Number(req.body && req.body.days) || 30); res.json(hist.deepInfoFor(c)); });
 // Runs on the server, so it keeps going after the app is closed: a full year of history for all three coins, one coin at a time, skipping any coin already fully up to date today.
 let syncAll = null;
@@ -1181,7 +1182,7 @@ async function reportFor(req) {
   const show = ["paper", "live", "both"].includes(req.query.show) ? req.query.show : "paper", uid = req.uidOverride || users.optUid(req);
   const sets = [], mode = ["crypto", "comm", "sports"].includes(req.query.mode) ? req.query.mode : "crypto", owner = !!uid && users.isOwner(uid);
   // each app side only reports its own markets: crypto (gold and silver stay with crypto for non-admin accounts), commodities, sports
-  const inSide = (c) => mode === "sports" ? false : mode === "comm" ? COMM_SIDE.has(c) : !COMM_ONLY.has(c) && !(owner && (c === "GOLD" || c === "SILVER"));
+  const inSide = (c) => mode === "sports" ? false : mode === "comm" ? COMM_SIDE.has(c) : !COMM_SIDE.has(c);
   if (show !== "live") if (uid) for (const id of Object.keys(botmod.PRESETS)) { const c = assetFor(id); if (inSide(c)) sets.push({ id, label: botmod.PRESETS[id].label || id, coin: c, t: readTrades(owner ? id : ppId(uid, id)) }); }
   if (show !== "live" && uid && mode === "comm") for (const m of saved) if (savedOwned(m, uid)) { const c = (m.tester && m.tester.coin) || "BTC"; if (inSide(c)) sets.push({ id: m.id, label: m.name || m.id, coin: c, t: readTrades(m.id) }); }
   if (show !== "paper" && uid && mode === "crypto" && users.hasKalshiKey(uid)) {
@@ -1244,7 +1245,7 @@ app.post("/api/saved", mySaved, (req, res) => {
   const t = (req.body && req.body.tester) || {}; if (!users.isOwner(req.uid)) t.kinds = (Array.isArray(t.kinds) ? t.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin));
   const cfg = botmod.cleanCfg(t, {});
   if (!cfg.kinds.length) return res.status(400).json({ error: "Pick at least one kind of bet first." });
-  const m = { id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName(req.body.name) || "My bot", tester: { ...t, coin: hist.coinOk(t.coin) ? t.coin : "BTC", days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 }, created: Date.now(), uid: req.uid };
+  const m = { id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName(req.body.name) || "My bot", tester: { ...t, coin: coinFor(t.coin, req.uid), days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 }, created: Date.now(), uid: req.uid };
   m.test = testSummary(m.tester);
   saved.push(m); saveSaved(); mkSaved(m);
   res.json({ id: m.id, name: m.name });
