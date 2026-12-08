@@ -857,7 +857,7 @@ app.post("/api/admin/streak/test", users.requireOwner, (req, res) => {
 });
 // Combos "Run all" (admin only): tests every combination of 2..N bet kinds on one coin in the background, one combo at a time so the server stays responsive.
 const RA = { running: false, cancel: false, done: 0, total: 0, err: null, res: null, t0: 0, cfg: null };
-const RA_SKIP = new Set(["volspike", "vwap", "flow", "hourlvl", "daylvl"]); // these need volume/level data
+const RA_SKIP = new Set(["wstreak", "volspike", "vwap", "flow", "hourlvl", "daylvl"]); // these need volume/level data
 app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   const b = req.body || {};
   if (b.cancel) { RA.cancel = true; return res.json({ ok: true }); }
