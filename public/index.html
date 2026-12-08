@@ -1153,9 +1153,10 @@ function acctDraw(a){const e=$('acct');if(!e)return;const u2=v=>'$'+(+v).toLocal
   <div class="grid4" style="grid-template-columns:1fr 1fr;margin-top:10px"><span class="chip" onclick="acctUse()">Use this balance</span><span class="chip ${CFG.balSync?'on':''}" onclick="CFG.balSync=!CFG.balSync;saveCfg();acctSync();acctDraw(S.acct)">${CFG.balSync?'✓ Keeping in sync':'Keep in sync'}</span></div>
   ${pos?`<div class="small" style="margin-top:10px"><b>Open positions</b></div>${pos}`:'<div class="small" style="margin-top:8px">No open positions.</div>'}</div>`}
  setIf('acct',x)}
-function acctUse(){const a=S.acct;if(!a||!a.on||!(a.balance>=1))return;$('money').value=a.balance;saveBal();updBal();chips()}
-function acctSync(){const a=S.acct;if(CFG.balSync&&a&&a.on&&a.balance>=1&&Math.abs((+CFG.money||0)-a.balance)>=0.005){$('money').value=a.balance;saveBal();updBal();chips()}}
-async function acctPoll(){try{S.acct=await (await pfetch('acct','/api/account')).json();{const a=S.acct;if(a&&a.on&&a.balance>=1&&CFG.balSync===undefined){CFG.balSync=true;saveCfg()}} /* first time connected: the bankroll follows the Kalshi balance until the user turns it off or types their own */acctSync();acctDraw(S.acct)}catch(e){}setTimeout(acctPoll,15000)}
+const userBal=()=>{const j=typeof balJ!=='undefined'?balJ:null;return j&&j.connected&&!j._c&&j.balance>=1?+j.balance:null}; // the signed-in user's own Kalshi balance (not the shared account feed)
+function acctUse(){const b=userBal();if(b==null)return;$('money').value=b;saveBal();updBal();chips()}
+function acctSync(){const b=userBal();if(b!=null&&CFG.balSync===undefined){CFG.balSync=true;saveCfg();try{acctDraw(S.acct)}catch(e){}} /* first time connected: the bankroll follows the Kalshi balance until the user turns it off or types their own */if(CFG.balSync&&b!=null&&Math.abs((+CFG.money||0)-b)>=0.005){$('money').value=b;saveBal();updBal();chips()}}
+async function acctPoll(){try{S.acct=await (await pfetch('acct','/api/account')).json();acctSync();acctDraw(S.acct)}catch(e){}setTimeout(acctPoll,15000)}
 function toggleBot(){CFG.botOpen=!CFG.botOpen;saveCfg();drawBot()}
 
 function applyTheme(){const d=isDark();document.documentElement.dataset.theme=d?'dark':'light';colors();document.querySelector('meta[name=theme-color]').setAttribute('content',d?'#0f1113':'#fafaf7');drawLive();if(S.lastOut)draw(S.lastOut)}
@@ -1635,7 +1636,7 @@ function balDraw(j){BALREAL=j;if(PV&&j&&j.owner)j={...j,owner:false};balJ=j;if(j
  t.textContent='$'+((c&&j.balance>=0)?(+j.balance).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2}):'0');
  const cm=MODE!=='crypto',v=c&&j.pnl&&!cm?j.pnl[k]:null,txt=!c||cm?'$0':v==null?'–':v===0?'$0':bsg(v),cl=!c||cm||v==null||v===0?'z':v>0?'up':'dn';
  const st=cm?'':j&&j.live?(j.inTrade?'<span style="color:#ff9500;font-weight:700">In a trade</span>':'<span style="color:#d4a800;font-weight:700">ARMED</span>'):j&&j.paper?'<span style="color:var(--b);font-weight:700">Paper Trading</span>':j&&j.connected?'<span style="color:var(--mut);font-weight:700">DISARMED</span>':'';{const sb=$('balSt');if(sb)sb.innerHTML=st;const pv=$('balPv');if(pv){pv.className='pv '+cl;pv.textContent=txt}}const sl=$('balSel');if(sl){if(!sl.options.length)sl.innerHTML=BP.map(([q,l])=>`<option value="${q}">${l}</option>`).join('');if(sl.value!==k)sl.value=k}}
-let balT=0;async function balPoll(){clearTimeout(balT);try{if(!document.hidden){const r=await pfetch('bal','/api/me/balance',{headers:authHdr()});balDraw(r.ok?await r.json():null)}}catch(e){}balT=setTimeout(balPoll,20000)}
+let balT=0;async function balPoll(){clearTimeout(balT);try{if(!document.hidden){const r=await pfetch('bal','/api/me/balance',{headers:authHdr()});balDraw(r.ok?await r.json():null);acctSync()}}catch(e){}balT=setTimeout(balPoll,20000)}
 brand();balDraw(null);cacheRestore();balPoll();
 
 // ---- notifications: market entered / trade won / trade lost ----
