@@ -855,6 +855,37 @@ app.post("/api/admin/streak/test", users.requireOwner, (req, res) => {
     setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c) && hist.samplesFor(c).length > 200); if (!coins.length) throw new Error("Not enough saved history yet. Let the price history finish downloading first."); const r = await runSweep(samplesWith, coins, { days: 365, kinds: ["wstreak"], onProgress: (p) => { STKW.p = p; } }); STKW.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", "sweep-streak.json"), JSON.stringify(r)); } catch {} } catch (e) { STKW.err = String(e.message || e).slice(0, 160); } STKW.running = false; }, 0); }
   res.json({ running: true });
 });
+// Combos "Run all" (admin only): tests every combination of 2..N bet kinds on one coin in the background, one combo at a time so the server stays responsive.
+const RA = { running: false, cancel: false, done: 0, total: 0, err: null, res: null, t0: 0, cfg: null };
+const RA_SKIP = new Set(["volspike", "vwap", "flow", "hourlvl", "daylvl"]); // these need volume/level data
+app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
+  const b = req.body || {};
+  if (b.cancel) { RA.cancel = true; return res.json({ ok: true }); }
+  if (RA.running) return res.json({ running: true });
+  const coin = hist.coinOk(b.coin) && !COMM_SIDE.has(b.coin) ? b.coin : "BTC", size = Math.max(2, Math.min(4, Math.round(Number(b.size)) || 3));
+  const kinds = Object.keys(KINDS).filter((k) => !RA_SKIP.has(k)), combos = [];
+  const rec = (start, cur) => { if (cur.length >= 2) combos.push(cur.slice()); if (cur.length >= size) return; for (let i = start; i < kinds.length; i++) { cur.push(kinds[i]); rec(i + 1, cur); cur.pop(); } };
+  rec(0, []);
+  const base = { coin, days: Math.max(1, Math.min(365, Number(b.days) || 90)), amount: 1000, minutes: [Math.max(1, Math.min(14, Number(b.min) || 5))], pct: 5, sides: ["yes", "no"].includes(b.side) ? b.side : "both", sizeMode: "fixed", fixed: 5, maxBet: 250, sl: 0, tp: null, kp: { wstreak: { lo: 20, hi: 80, n: Number(b.n) || 3, mode: b.mode === 1 ? 1 : 0 } }, stack: { on: false } };
+  Object.assign(RA, { running: true, cancel: false, done: 0, total: combos.length, err: null, res: null, t0: Date.now(), cfg: { coin, size, days: base.days, min: base.minutes[0], side: base.sides } });
+  setTimeout(async () => {
+    try {
+      const samples = samplesWith(coin); if (samples.length < 200) throw new Error("Not enough saved history yet for this coin.");
+      const top = [];
+      for (const ks of combos) {
+        if (RA.cancel) break;
+        const r = backtest(samples, { ...base, kinds: [], combo: { on: true, kinds: ks } });
+        RA.done++;
+        if (r.trades >= 20) { const c = r.curve || []; let oos = null; if (c.length > 2) { const cut = c[0][0] + 0.7 * (c[c.length - 1][0] - c[0][0]); let bl = c[0][1]; for (const x of c) if (x[0] <= cut) bl = x[1]; oos = r.end - bl; } top.push({ k: ks, trades: r.trades, win: r.winRate, pnl: r.pnl, oos }); if (top.length > 600) { top.sort((a, c2) => c2.pnl - a.pnl); top.length = 300; } }
+        if (RA.done % 5 === 0) await new Promise((r2) => setImmediate(r2));
+      }
+      top.sort((a, c) => c.pnl - a.pnl); RA.res = { at: Date.now(), cancelled: RA.cancel, tested: RA.done, rows: top.slice(0, 300) };
+    } catch (e) { RA.err = String(e.message || e); }
+    RA.running = false;
+  }, 50);
+  res.json({ running: true, total: combos.length });
+});
+app.get("/api/admin/combos/runall", users.requireOwner, (_req, res) => res.json({ running: RA.running, done: RA.done, total: RA.total, err: RA.err, cfg: RA.cfg, secs: RA.t0 ? Math.round(((RA.running ? Date.now() : (RA.res ? RA.res.at : Date.now())) - RA.t0) / 1000) : 0, res: RA.res }));
 app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
   const nc = stk.nextClose(), codes = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c));
   res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
