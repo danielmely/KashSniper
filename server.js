@@ -583,6 +583,13 @@ function startSweep(mode) {
   setTimeout(async () => { try { const coins = Object.keys(hist.COINS).filter((c) => hist.samplesFor(c).length > 200 && (mode === "comm" ? COMM_SW.includes(c) : !COMM_SW.includes(c))); const r = await runSweep(samplesWith, coins, { days: 365, onProgress: (p) => { W.p = p; } }); W.res = r; try { fs.mkdirSync(process.env.DATA_DIR || "./data", { recursive: true }); fs.writeFileSync(path.join(process.env.DATA_DIR || "./data", mode === "comm" ? "sweep-comm.json" : "sweep.json"), JSON.stringify(r)); } catch {} } catch (e) { W.err = String(e && e.message || e); } W.running = false; }, 10);
 }
 // Profit Calculator: every user can look up the crypto sweep (it is built on first use and refreshed daily) to find the strategy closest to their numbers
+// Strategies page for everyone: the same crypto sweep, read only (the owner runs and rebuilds it); admin-only bet kinds and commodity coins stay out for standard users
+app.get("/api/strategies", users.requireUser, (req, res) => {
+  const W = SWK.crypto, r = W.res, own = users.isOwner(req.uid), ok = r && r.all && r.all.some((x) => x.awr != null && x.oos != null);
+  if (!W.running && (!ok || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto"); // built on first use and refreshed daily, same as the Profit Calculator
+  const all = ok ? r.all.filter((x) => own || (!(KINDS[x.kind] && KINDS[x.kind].admin) && !COMM_SIDE.has(x.coin))).map((x) => ({ coin: x.coin, kind: x.kind, label: x.label, side: x.side, min: x.min, trades: x.trades, win: x.win, roi: x.roi, pnl: x.pnl, older: x.older, recent: x.recent, holds: x.holds, oos: x.oos })) : [];
+  res.json({ running: W.running, p: W.p, err: W.err, res: ok ? { all, tested: all.length, days: r.days, profitable: all.filter((x) => x.pnl > 0).length, holds: all.filter((x) => x.holds).length, at: r.at } : null });
+});
 app.get("/api/calc/match", users.requireUser, (req, res) => {
   const W = SWK.crypto, r = W.res;
   if (!W.running && (!r || !r.all || !r.all.some((x) => x.oos != null) || Date.now() - r.at > 24 * 3600 * 1000)) startSweep("crypto");
