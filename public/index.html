@@ -1314,7 +1314,7 @@ async function rEstLoad(){const el=$('rEst');if(!el)return;const ids=[0,1,2,3,4,
   if(!$('reP')){el2.innerHTML=rEstSk()}
   const set=(id,t,c)=>{const n=$(id);if(!n)return;if(n.textContent!==t)n.textContent=t;if(c)n.style.color=c};
   set('reT','Estimated per day with '+j.bots+' bot'+(j.bots===1?'':'s')+' combined, $'+amt+'/bet');set('reP',$$(j.perDay),j.perDay>=0?'var(--g)':'var(--r)');set('reD','\u2212$'+j.ddPerDay.toFixed(2));
-  set('reF','Today so far '+$$(j.today.pnl)+' \u00b7 worst day drawdown \u2212$'+j.worstDD.toFixed(2)+' \u00b7 from '+j.trades+' trades over the last '+j.span+' days');
+  set('reF','Today so far '+$$(j.today.pnl)+' \u00b7 worst day drawdown \u2212$'+j.worstDD.toFixed(2)+' \u00b7 from '+j.trades+' trades over the last '+j.span+' days'+(j.real?' \u00b7 Your real results: today '+$$(j.real.today)+', '+$$(j.real.perDay)+'/day over the same days (after fees, all bets)':'')+(j.thin?' \u00b7 Small sample: a rough guess, not a promise':''));
   REST_HTML=el2.innerHTML}catch(e){}}
 setInterval(()=>{if($('rEst')&&!document.hidden)rEstLoad()},5000);
 function rBotNext(){for(let i=1;i<10;i++){const s=$('rBot'+i),p=$('rBot'+(i-1));if(s&&p)s.style.display=p.value?'':'none'}rEstLoad()}

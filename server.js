@@ -662,7 +662,7 @@ const liveBots = (uid) => [
 ];
 const followable = (uid, id) => !!botmod.PRESETS[id] || (!!uid && (id === customIid(uid) || saved.some((m) => m.id === id && savedOwned(m, uid))));
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(409).json({ error: String(e.message || e).slice(0, 200) }); } };
-app.get("/api/live/estimate", users.requireUser, (req, res) => { // combined estimate for the chosen bots: what their past trades would have made per day if every bet were the live per-bet amount
+app.get("/api/live/estimate", users.requireUser, wrap(async (req, res) => { // combined estimate for the chosen bots: what their past trades would have made per day if every bet were the live per-bet amount
   const ids = String(req.query.ids || "").split(",").filter((id) => id && followable(req.uid, id)).slice(0, 10), amt = Math.min(1e6, Math.max(1, Number(req.query.amt) || 5)), days = 30, from = Date.now() - days * 86400000;
   const et = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
   const tr = ids.flatMap((id) => readTrades(id)).filter((x) => x.t >= from && Number.isFinite(x.ret)).sort((a, b) => a.t - b.t);
@@ -671,8 +671,10 @@ app.get("/api/live/estimate", users.requireUser, (req, res) => { // combined est
   const first = tr[0].t, span = Math.max(1, Math.min(days, Math.ceil((Date.now() - first) / 86400000))), out = []; let tot = 0, ddSum = 0, ddWorst = 0;
   for (const [d, l] of Object.entries(byDay)) { let c = 0, pk = 0, dd = 0; for (const x of l) { c += x.ret * amt; pk = Math.max(pk, c); dd = Math.max(dd, pk - c); } tot += c; ddSum += dd; ddWorst = Math.max(ddWorst, dd); out.push({ d, pnl: c, dd }); }
   const today = byDay[et(Date.now())] ? out.find((o) => o.d === et(Date.now())) : null;
-  res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt });
-});
+  let real = null; // what this account really made over the same days (settled markets, after fees), so the estimate can be checked against it
+  if (users.hasKalshiKey(req.uid)) { try { const rows = await liveFor(req.uid).settled(), num = (x) => Number(x) || 0, td = et(Date.now()); let sum = 0, n = 0, tdp = 0; for (const r of rows) { const t = Date.parse(r.last_updated_ts || r.settled_time); if (!(t >= first) || num(r.market_exposure_dollars) !== 0) continue; const p = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars); sum += p; n++; if (et(t) === td) tdp += p; } real = { perDay: sum / span, today: tdp, n }; } catch {} }
+  res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt, real, thin: tr.length < 150 || span < 7 });
+}));
 // Last three 5-minute candles of a coin (for the live page): downloaded every 15 seconds per coin, the newest one follows the live price in between
 const cand5 = new Map();
 app.get("/api/live/candles", users.requireUser, wrap(async (req, res) => {
