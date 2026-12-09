@@ -392,7 +392,9 @@ process.on("SIGTERM", () => { for (const id of Object.keys(bots)) { try { botmod
 const NEWS_FILE = () => path.join(process.env.DATA_DIR || "./data", "newsblock.json");
 let newsGlobal = (() => { try { const j = JSON.parse(fs.readFileSync(NEWS_FILE(), "utf8")); return { on: !!j.on, scope: j.scope === "all" ? "all" : "us" }; } catch { return { on: false, scope: "us" }; } })();
 const ppMeta = {}; // private paper copies of the preset bots: id -> preset key
-const mkBot = (id, state, uid) => (bots[id] = botmod.createBot({ adminOk: () => !uid || users.isOwner(uid), canTrade: () => (botmod.PRESETS[ppMeta[id] || id] ? null : cal.newsReason(uid && !users.isOwner(uid) ? users.getNewsBlock(uid) : newsGlobal)), recFor: (n) => strat.recommend(hist.getSamples(), { minutes: n, cat: hist.CATEGORY }), state, onTrade: (tr) => archiveTrade(id, tr), onChange: () => botmod.saveState(bots[id].state, id), onEntry: (e) => { fanOut(id, e); } }));
+const learnMemo = new Map(); // coin -> { n, v }: the Learner model trained on that coin's saved history, rebuilt when new markets arrive
+const learnOf = (coin) => { try { const S = samplesWith(coin), e = learnMemo.get(coin); if (e && e.n === S.length) return e.v; const all = usable(S).sort((a, b) => a.close - b.close), L = learner.walk(all); learner.advance(L, Infinity); const v = { M: L.M, markets: L.markets }; learnMemo.set(coin, { n: S.length, v }); return v; } catch { return null; } };
+const mkBot = (id, state, uid) => (bots[id] = botmod.createBot({ learnOf, adminOk: () => !uid || users.isOwner(uid), canTrade: () => (botmod.PRESETS[ppMeta[id] || id] ? null : cal.newsReason(uid && !users.isOwner(uid) ? users.getNewsBlock(uid) : newsGlobal)), recFor: (n) => strat.recommend(hist.getSamples(), { minutes: n, cat: hist.CATEGORY }), state, onTrade: (tr) => archiveTrade(id, tr), onChange: () => botmod.saveState(bots[id].state, id), onEntry: (e) => { fanOut(id, e); } }));
 for (const id of ["custom", ...Object.keys(botmod.PRESETS)]) mkBot(id, botmod.loadState(id));
 for (const id of Object.keys(botmod.PRESETS)) { // one-time: save the trades the bot already holds into the never-trimmed archive
   try { const have = new Set(); try { for (const l of fs.readFileSync(path.join(REPORT_DIR(), id + ".ndjson"), "utf8").split("\n")) if (l) have.add(tkey(JSON.parse(l))); } catch {} for (const x of [...bots[id].state.trades].reverse()) if (!have.has(tkey(x))) archiveTrade(id, x); } catch {}
@@ -515,7 +517,8 @@ async function botLoop() {
   for (;;) { botStepNow(); await new Promise((r) => setTimeout(r, 250)); }
 }
 app.use((req, res, next) => (req.path === "/api/backtest/import" || req.path === "/api/stripe/webhook" ? next() : express.json()(req, res, next)));
-import { backtest, KINDS } from "./backtest.js";
+import { backtest, KINDS, usable } from "./backtest.js";
+import * as learner from "./learner.js";
 import { EXTRA_KINDS } from "./strategy.js";
 const btCache = new Map(); // identical settings on identical history give the identical answer (for the same minute)
 app.get("/api/backtest", (req, res) => {
@@ -859,7 +862,7 @@ app.post("/api/admin/streak/test", users.requireOwner, (req, res) => {
 });
 // Combos "Run all" (admin only): tests every combination of 2..N bet kinds on one coin in the background, one combo at a time so the server stays responsive.
 const RA = { msPerDay: 0.1, running: false, cancel: false, done: 0, total: 0, err: null, res: null, t0: 0, cfg: null };
-const RA_SKIP = new Set(["wstreak", "volspike", "vwap", "flow", "hourlvl", "daylvl"]); // these need volume/level data
+const RA_SKIP = new Set(["learner", "wstreak", "volspike", "vwap", "flow", "hourlvl", "daylvl"]); // these need volume/level data
 app.post("/api/admin/combos/runall", users.requireOwner, (req, res) => {
   const b = req.body || {};
   if (b.cancel) { RA.cancel = true; return res.json({ ok: true }); }

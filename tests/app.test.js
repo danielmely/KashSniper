@@ -132,3 +132,19 @@ test("the streak-only sweep tests every run length and mode, and the normal swee
   const r2 = await runSweep(() => S, ["BTC"], { days: 30, now });
   assert.ok(!r2.all.some((x) => x.kind === "wstreak"), "the normal sweep must not include streak bets");
 });
+test("the Learner bet learns an edge the price misses, waits until warmed up, and finds none in pure noise", () => {
+  const W = 900, mkS = (n, signal) => { const base = Math.floor(Date.now() / 1000 / W) * W - n * W, S = []; let seed = 7; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    for (let i = 0; i < n; i++) { const up = rnd() < 0.5, spot = 100 * (1 + (up ? 0.0015 : -0.0015)), b = new Float32Array(31), p = new Uint8Array(16).fill(50); for (let k = 0; k < 31; k++) b[k] = spot * (1 + 0.0004 * Math.sin(k * 1.7));
+      const won = signal ? (rnd() < 0.9 ? up : !up) : rnd() < 0.5; S.push({ cat: "Crypto", close: base + i * W, won, tg: 100, b, p, asset: "BTC" }); } return S; }; // the price always says 50¢ for YES, whatever Bitcoin is doing
+  const run = (S) => bt.backtest(S, { days: 30, amount: 1000, sizeMode: "fixed", fixed: 5, kinds: ["learner"], minutes: [5] });
+  const a = run(mkS(1500, true)); assert.ok(a.trades > 100 && a.winRate > 0.8 && a.pnl > 0, "should learn the edge: " + a.trades + " " + a.winRate + " " + a.pnl);
+  assert.equal(run(mkS(250, true)).trades, 0, "no bets before it has learned from enough markets");
+  const n = run(mkS(1500, false)); assert.ok(n.pnl <= 0, "noise should not produce a profit: " + n.pnl);
+  assert.ok(bt.KINDS.learner.admin, "must be admin only");
+});
+test("the Learner sees the same inputs live as in the tester", async () => {
+  const LN = await import("../learner.js"), b = new Float32Array(31); for (let k = 0; k < 31; k++) b[k] = 100 * (1 + 0.0004 * Math.sin(k * 1.3) + 0.001 * k);
+  const s = { close: 1700000000, won: true, tg: 100, b, p: new Uint8Array(16).fill(61) }, k = 5, x1 = LN.featAt(s, k), vol = (await import("../strategy.js")).volFromB(b, k);
+  const x2 = LN.feat(61, b[k], 100, vol, k, b[k + 1], b[k + 3], b[k + 5], s.close);
+  assert.ok(x1 && x2); assert.deepEqual(Array.from(x1), Array.from(x2));
+});

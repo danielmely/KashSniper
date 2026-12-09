@@ -6,6 +6,7 @@ import fs from "fs";
 import path from "path";
 import { dayLen, feeC, SLIP, ctxOf, passes, filterText, momZ, rsi, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 import { normalize, inHours, DEF, KINDS } from "./backtest.js";
+import * as LN from "./learner.js";
 import { windowDir, streakDir, resultOf } from "./streak.js";
 
 const FILE = (id = "custom") => path.join(process.env.DATA_DIR || "./data", id === "custom" ? "bot.json" : "bot-" + id + ".json");
@@ -42,7 +43,7 @@ export function newState(start = 100, key = "trend15") {
   return { v: 1, mode: "preset", preset: key, cfg: cleanCfg({}, PRESETS[key].cfg), enabled: false, runDays: null, run: null, startBalance: start, cash: start, realized: 0, lots: [], trades: [], plans: {}, log: [], dailyLossPct: 10, day: { key: "", startEquity: start, pnl: 0, halted: false }, seq: 0 };
 }
 
-export function createBot({ adminOk = () => true, recFor, onChange = () => {}, onEntry = () => {}, onTrade = () => {}, canTrade = () => null, state = newState() }) {
+export function createBot({ learnOf = () => null, adminOk = () => true, recFor, onChange = () => {}, onEntry = () => {}, onTrade = () => {}, canTrade = () => null, state = newState() }) {
   const S = state;
   const note = (now, msg) => { S.log.unshift({ t: now, msg }); if (S.log.length > 40) S.log.length = 40; };
   const openCost = () => S.lots.reduce((a, l) => a + (l.contracts * l.entry) / 100 + l.fee, 0);
@@ -204,6 +205,13 @@ export function createBot({ adminOk = () => true, recFor, onChange = () => {}, o
       const r1 = rsiNow(Date.now(), q.p, 1), r0 = rsiNow(Date.now(), q.p, 1, 1), r5 = rsiNow(Date.now(), q.p5, 5); if (r1 === null || r0 === null || r5 === null) return null;
       const side = r0 <= 50 && r1 > 50 && r5 >= q.c5 ? "yes" : r0 >= 50 && r1 < 50 && r5 <= 100 - q.c5 ? "no" : null;
       return side && ok(side) && inb(spOf(side)) ? { side, rsi: { x: q.x1, p: q.p } } : null;
+    }
+    if (kind === "learner") { // the Learner model, trained on the saved history of this coin (admin only); same inputs as in the tester
+      if (!adminOk()) return null; const coin = ((/^KX([A-Z]+)15M-/.exec(mkt.ticker)) || [])[1], Lm = coin && learnOf(coin); if (!Lm) return null;
+      const th = (L) => { const want = Date.now() - L * 60000, t = [...spotH].reverse().find((x) => x[0] <= want + 8000 && x[0] >= want - 60000); return t ? t[1] : null; };
+      const t1 = th(1), t3 = th(3), t5 = th(5); if (!t1 || !t3 || !t5) return null;
+      const y = (ya + 100 - na) / 2, x = LN.feat(y, mkt.spot, mkt.target, mkt.vol, m, t1, t3, t5, Math.round(mkt.close / 1000)); if (!x) return null;
+      const d = LN.decide(Lm.M, Lm.markets, LN.predict(Lm.M, x), y, q, SLIP, ok); return d ? { side: d.side } : null;
     }
     const c = ctxOf(mkt.spot, mkt.target, mkt.vol, m); if (!c) return null;
     if (kind === "cheap") { const L = Math.round(q.mom || 2), want = Date.now() - L * 60000, then = [...spotH].reverse().find((x) => x[0] <= want + 8000 && x[0] >= want - 60000); if (!then) return null; const mz = momZ(mkt.spot, then[1], mkt.vol, L), dog = ya >= 50 ? "no" : "yes", sp = spOf(dog); if (mz === null || Math.abs(c.d) > q.near || !ok(dog) || !inb(sp)) return null; return (dog === "yes" ? mz : -mz) >= q.mz ? { side: dog } : null; }

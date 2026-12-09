@@ -3,6 +3,7 @@
 // Prices include a 1-cent slippage and Kalshi's taker fee, exactly like the strategy engine.
 import { MISSING, B_LEN } from "./history.js";
 import { windowDir, streakDir, indexOf } from "./streak.js";
+import * as LN from "./learner.js";
 import { dayLen, PA_KINDS, feeC, SLIP, ctxOf, passes, volFromB, momZ, rsiAt, dirOf, DAY_KINDS, volDir, lvlDir, EXTRA_KINDS } from "./strategy.js";
 
 const DAY = 86400, MAX_BET = 250; // a single bet is capped at $250: these markets are thin, so a bigger order would move the price
@@ -30,12 +31,13 @@ export const KINDS = {
   flow: { label: "Volume flow", desc: "Which way the volume has been flowing over the last minutes (up-minute volume vs down-minute volume). Needs volume data." },
   hourlvl: { label: "Hourly levels", desc: "Bounce off, or break through, the previous hour's high/low and this hour's open. Needs level data (owner builds it)." },
   daylvl: { label: "Daily levels", desc: "Bounce off, or break through, yesterday's high/low/close, today's open and last week's high/low. Needs level data." },
+  learner: { label: "Learner (AI)", admin: true, desc: "Not a fixed rule: a model that keeps learning from every settled market and bets only when its own win chance beats the price by the chosen edge. Starts out betting nothing until it has learned from enough markets." },
   dip: { label: "Price dip buy", desc: "Buy a chosen side (YES by default) whenever its price is in a low band, e.g. 30-50¢, and sell when it recovers (set the sell price)." },
   panic: { label: "Panic fade", desc: "When the price jumps or drops sharply in a minute, bet against the move and sell when it gives that move back." },
   rsi: { label: "RSI pullback", desc: "Buy YES when the 1-minute RSI crosses above 50 and the 5-minute RSI is 60 or more (NO is the mirror). Sells if the 1-minute RSI turns back against you." },
   flip: { label: "Quick flip", desc: "Buy a near 50/50 side and sell as soon as it gains 6¢." },
 };
-export const DEF = { favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, volspike: { lo: 20, hi: 80, n: 20, mult: 3, mode: 0 }, vwap: { lo: 20, hi: 80, n: 20, dev: 0.03, mode: 0 }, flow: { lo: 20, hi: 80, n: 10, min: 0.3 }, hourlvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, daylvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, wstreak: { lo: 20, hi: 80, n: 4, mode: 0 }, engulf: { lo: 20, hi: 80, step: 5, ratio: 1 }, pin: { lo: 20, hi: 80, step: 5, wick: 2 }, doji: { lo: 20, hi: 80, step: 5, body: 15, mode: 0 }, struct: { lo: 20, hi: 80, step: 3, n: 3 }, streak: { lo: 20, hi: 80, step: 3, n: 3, big: 0, mode: 0 }, macross: { lo: 20, hi: 80, fast: 5, slow: 15, mode: 0 }, retest: { lo: 20, hi: 80, n: 15, near: 0.03 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
+export const DEF = { learner: { lo: 15, hi: 92, edge: 4 }, favorite: { lo: 60, hi: 90 }, longshot: { lo: 10, hi: 35 }, flip: { lo: 40, hi: 60, tp: 6 }, cheap: { lo: 5, hi: 40, mom: 2, mz: 0.5, near: 1.5 }, dip: { lo: 30, hi: 50 }, volspike: { lo: 20, hi: 80, n: 20, mult: 3, mode: 0 }, vwap: { lo: 20, hi: 80, n: 20, dev: 0.03, mode: 0 }, flow: { lo: 20, hi: 80, n: 10, min: 0.3 }, hourlvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, daylvl: { lo: 20, hi: 80, near: 0.03, mode: 0 }, bb: { lo: 20, hi: 80, n: 20, k: 2, mode: 0 }, macd: { lo: 20, hi: 80, fast: 6, slow: 13, sig: 5 }, breakout: { lo: 20, hi: 80, n: 15 }, adx: { lo: 20, hi: 80, p: 7, min: 25 }, level: { lo: 20, hi: 80, stepPct: 0.5, near: 0.03, mode: 0 }, panic: { lo: 10, hi: 90, thr: 5, win: 1 }, rsi: { lo: 30, hi: 70, p: 14, p5: 4, c5: 60, x1: 45, spread: 3, maxPos: 3 }, wstreak: { lo: 20, hi: 80, n: 4, mode: 0 }, engulf: { lo: 20, hi: 80, step: 5, ratio: 1 }, pin: { lo: 20, hi: 80, step: 5, wick: 2 }, doji: { lo: 20, hi: 80, step: 5, body: 15, mode: 0 }, struct: { lo: 20, hi: 80, step: 3, n: 3 }, streak: { lo: 20, hi: 80, step: 3, n: 3, big: 0, mode: 0 }, macross: { lo: 20, hi: 80, fast: 5, slow: 15, mode: 0 }, retest: { lo: 20, hi: 80, n: 15, near: 0.03 }, trend: { z: 1, lo: 5, hi: 95 }, gap: { g: 8, lo: 3, hi: 97 } };
 const sideP = (y, side) => (side === "yes" ? y : 100 - y);
 function pick(kind, s, k, o) {
   const y = s.p[k]; if (y === MISSING) return null;
@@ -54,6 +56,10 @@ function pick(kind, s, k, o) {
     if (!s.v || !s.lv) return null; const len = kind === "volspike" || kind === "vwap" || kind === "flow" ? Math.round(q.n) + 1 : 2; if (k + len > B_LEN) return null;
     const c = [], v = []; for (let i = len - 1; i >= 0; i--) { c.push(s.b[k + i]); v.push(s.v[k + i]); }
     const d = kind.endsWith("lvl") ? lvlDir(kind, c, s.lv, q) : volDir(kind, c, v, q), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(sideP(y, side)) ? { side } : null;
+  }
+  if (kind === "learner") { // learns as it goes: the model has only seen markets that closed before this one
+    const L = o.lrn; if (!L) return null; const x = LN.featAt(s, k); if (!x) return null;
+    const d = LN.decide(L.M, L.markets, LN.predict(L.M, x), y, q, o.slip, ok); return d ? { side: d.side } : null;
   }
   if (kind === "wstreak") { // the last N 15-minute windows all went the same way: continue or reverse
     const d = streakDir(windowDir(o.rget, s.close, Math.round(q.n)), q.mode), side = d === "up" ? "yes" : d === "down" ? "no" : null; return side && ok(side) && inb(sideP(y, side)) ? { side } : null;
@@ -124,6 +130,7 @@ export function normalize(o = {}) {
         if (k === "streak") { q.big = clamp(q.big, 0, 5, 0); q.mode = q.mode === 1 ? 1 : 0; } if (k === "macross") { q.fast = Math.round(clamp(q.fast, 2, 12, 5)); q.slow = Math.round(clamp(q.slow, q.fast + 1, 24, 15)); q.mode = q.mode === 1 ? 1 : 0; } if (k === "retest") q.near = clamp(q.near, 0.005, 1, 0.03);
         for (let g = 0; g < 40 && dayLen(k, q) > 29; g++) { if (q.step > 1) q.step--; else if (q.n > 2) q.n--; else if (q.slow > q.fast + 1) q.slow--; else break; }
       }
+      if (k === "learner") kp[k].edge = clamp(kp[k].edge, 0, 30, 4);
       if (k === "wstreak") { kp[k].n = Math.round(clamp(kp[k].n, 2, 8, 4)); kp[k].mode = kp[k].mode === 1 ? 1 : 0; }
       if (k === "macd") { kp[k].fast = Math.round(clamp(kp[k].fast, 2, 12, 6)); kp[k].slow = Math.round(clamp(kp[k].slow, kp[k].fast + 1, 20, 13)); kp[k].sig = Math.round(clamp(kp[k].sig, 2, 9, 5)); }
       if (k === "breakout") kp[k].n = Math.round(clamp(kp[k].n, 3, 28, 15));
@@ -155,9 +162,11 @@ export function backtest(samples, opts = {}) {
   cov.spanDays = cov.oldest ? Math.max(0, (Math.min(now, cov.newest) - Math.max(cov.oldest, from * 1000)) / (DAY * 1000)) : 0;
   const per = Object.fromEntries(kinds.map((k) => [k, { kind: k, label: k === "combo" ? "Combo: " + o.combo.kinds.map((m) => KINDS[m].label).join(" + ") : KINDS[k].label, trades: 0, wins: 0, pnl: 0, staked: 0 }]));
   let winPnl = 0, bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
+  const useLn = kinds.includes("learner") || (cb && o.combo.kinds.includes("learner")); if (useLn) o.lrn = LN.walk(all); // walk-forward learner, trained on the whole saved history up to each decision
   const sz = {}, tiers = []; for (const kd of kinds) { tiers.push({ kd, oo: o, pct: o.pct }); if (kd === "trend" && o.stack.on) tiers.push({ kd, oo: { ...o, kp: { ...o.kp, trend: { ...o.kp.trend, z: o.stack.z } } }, pct: o.stack.pct }); }
   for (const s of win) {
     const dk = Math.floor(s.close / DAY); if (dk !== dayKey) { dayKey = dk; dayStart = bal; dayPeak = bal; halted = false; }
+    if (o.lrn) LN.advance(o.lrn, s.close);
     if (halted) continue;
     if (!inHours(o.hrFrom, o.hrTo, s.close * 1000)) continue;
     for (const { kd, oo, pct } of tiers) {
