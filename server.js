@@ -473,6 +473,18 @@ export function currentCoinMarket(a, now = Date.now()) {
 }
 const assetFor = (id0) => { const id = ppMeta[id0] || id0; return botmod.assetOf(id) !== "BTC" ? botmod.assetOf(id) : ((saved.find((s) => s.id === id) || {}).tester || {}).coin || "BTC"; };
 const assetForOld = (id) => botmod.assetOf(id) !== "BTC" ? botmod.assetOf(id) : ((saved.find((s) => s.id === id) || {}).tester || {}).coin || "BTC";
+// Reset every paper bot (preset, custom, saved, per-user copies): balance, bets and profit start over, settings and on/off state are kept. The old per-trade reports are moved aside, not deleted.
+function resetAllPaper() {
+  const ids = Object.keys(bots); let n = 0;
+  for (const id of ids) { const b = bots[id]; if (!b || !b.reset) continue; const was = !!b.state.enabled; b.reset(b.state.startBalance || 100); if (was) b.setEnabled(true); try { botmod.flushState(b.state, id); } catch {} n++; }
+  try { const d = REPORT_DIR(); if (fs.existsSync(d)) fs.renameSync(d, d + "-before-reset-" + new Date().toISOString().slice(0, 10) + "-" + Date.now()); } catch (e) { console.error("report archive:", e.message || e); }
+  return n;
+}
+app.post("/api/admin/paper/reset", users.requireOwner, (req, res) => res.json({ ok: true, reset: resetAllPaper() }));
+(() => { // one-time, on the first start after this update: the paper bots now use realistic fills, so their old profit and loss no longer compares
+  const flag = path.join(process.env.DATA_DIR || "./data", "paper-realistic-reset-v1.done");
+  try { if (fs.existsSync(flag)) return; if (!users.allUserIds().some((u) => users.isOwner(u))) return; const n = resetAllPaper(); fs.writeFileSync(flag, new Date().toISOString() + " reset " + n + " paper bots\n"); console.log("paper reset: restarted " + n + " paper bots"); } catch (e) { console.error("paper reset failed:", e.message || e); }
+})();
 // One-time wipe (flag file): paper data collected before preset bots became private per user is deleted for everyone except the owner, and their paper accounts restart fresh (settings and on/off state kept).
 // Skipped until an owner exists, so a missing OWNER_EMAIL/FREE_EMAILS can never wipe the owner's own bots.
 (() => {
