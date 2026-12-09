@@ -122,7 +122,12 @@ export function createLive({ api, ping = null, tell = () => {}, getKeySet, botTi
     ev(`Copy exit: sold ${filled}/${count} ${side.toUpperCase()} on ${ticker} near ${bid}¢ (the followed trader sold).`); save();
     return { sold: filled, wanted: count };
   }
-  async function onEntry(botId, e) { // e: {ticker, side, ask, tier, close}
+  async function onEntry(botId, e) { // every signal a followed bot sends: remember why it did not become an order, so paper and real results can be compared
+    const r = await onEntry0(botId, e);
+    try { if (r && r.skipped && !/^(not armed|ending session)/.test(r.skipped)) ledger({ t: now(), bot: botId, ticker: e.ticker, side: e.side, tier: e.tier, saw: Math.round(e.ask), skipped: r.skipped }); } catch {}
+    return r;
+  }
+  async function onEntry0(botId, e) { // e: {ticker, side, ask, tier, close}
     if (!S.armed || !(S.botIds.includes(botId) || (S.copyOn && String(botId).startsWith("copy:")))) return { skipped: "not armed for this bot" };
     if (S.endAfter) return { skipped: "ending session" }; // finishing the trades already open, no new ones
     const nb = newsBlocked(); if (nb) { if (S.newsNote !== nb) { S.newsNote = nb; ev("Skipped: " + nb + "."); } return { skipped: "news day" }; }

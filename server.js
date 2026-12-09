@@ -618,7 +618,8 @@ async function kalshiReadWith(opts, p) {
 }
 // Every real order is also appended to a permanent ledger (live-orders.jsonl) so the admin can download all of them, not just each user's latest 100.
 const LEDGER = () => path.join(process.env.DATA_DIR || "./data", "live-orders.jsonl");
-const ledgerAdd = (uid, rec) => { try { fs.mkdirSync(path.dirname(LEDGER()), { recursive: true }); fs.appendFileSync(LEDGER(), JSON.stringify({ uid, ...rec }) + "\n"); } catch (e) { console.error("ledger:", e.message); } };
+const SKIPS = () => path.join(process.env.DATA_DIR || "./data", "live-skips.jsonl"); // signals that never became an order (with the reason), kept apart so order statistics stay clean
+const ledgerAdd = (uid, rec) => { try { const f = rec.skipped ? SKIPS() : LEDGER(); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.appendFileSync(f, JSON.stringify({ uid, ...rec }) + "\n"); } catch (e) { console.error("ledger:", e.message); } };
 const LIVE_DIR = () => path.join(process.env.DATA_DIR || "./data", "live");
 // Platform protections shared by every user's real bot: (1) a cap on the total money open across all users, (2) a pause on new entries while Kalshi is returning errors.
 const GLOBAL_MAX_OPEN = process.env.GLOBAL_MAX_OPEN === undefined ? 5000 : Number(process.env.GLOBAL_MAX_OPEN) || 0; // dollars; 0 turns the cap off
@@ -727,6 +728,28 @@ function botsByTicker(uid) { // uid -> ticker -> Set(bot ids)
   } catch { return new Map(); }
   return botLedgerMemo.by.get(uid) || new Map();
 }
+app.get("/api/live/compare", users.requireUser, wrap(async (req, res) => { // why paper and real results differ today: every paper trade of the followed bots is matched to what really happened with that signal
+  const ids = (liveFor(req.uid).state.botIds || []).slice(0, 10), amt = Math.min(1e6, Math.max(1, Number(req.query.amt) || 5)), et = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" }), td = et(Date.now()), nm = botNames(req.uid);
+  const rd = (f) => { const o = []; try { for (const ln of fs.readFileSync(f, "utf8").split("\n")) { if (!ln) continue; try { const r = JSON.parse(ln); if (r.uid === req.uid && et(r.t) === td) o.push(r); } catch {} } } catch {} return o; };
+  const orders = rd(LEDGER()), skips = rd(SKIPS()), num = (x) => Number(x) || 0, out = [], tot = { n: 0, paper: 0, real: 0 };
+  for (const id of ids) {
+    const paper = readTrades(id).filter((x) => et(x.t) === td && Number.isFinite(x.ret)), by = new Map();
+    for (const x of paper) { const g = by.get(x.ticker) || { paper: 0, n: 0 }; g.paper += x.ret * amt; g.n++; by.set(x.ticker, g); }
+    const cat = {}, add = (k, g) => { const c = cat[k] || (cat[k] = { markets: 0, paper: 0 }); c.markets++; c.paper += g.paper; };
+    for (const [tk, g] of by) {
+      const os = orders.filter((o) => o.bot === id && o.ticker === tk), sk = skips.filter((o) => o.bot === id && o.ticker === tk);
+      if (os.some((o) => num(o.filled) > 0)) add(os.every((o) => num(o.filled) >= num(o.wanted)) ? "Bought" : "Bought (partly)", g);
+      else if (os.length) add(os.some((o) => o.status === "duplicate") ? "Duplicate order" : o2(os[0]), g);
+      else if (sk.length) add("Skipped: " + sk[0].skipped, g);
+      else add("No order attempted", g);
+    }
+    function o2(o) { return o.status === "error" ? "Order failed" : "Missed (no fill)"; }
+    const p = paper.reduce((a, x) => a + x.ret * amt, 0); tot.n += paper.length; tot.paper += p;
+    out.push({ id, label: nm[id] || id, trades: paper.length, paper: p, cat: Object.entries(cat).map(([k, v]) => ({ k, markets: v.markets, paper: v.paper })).sort((a, b) => b.paper - a.paper) });
+  }
+  const real = { orders: orders.length, filled: orders.filter((o) => num(o.filled) > 0).length, spent: orders.reduce((a, o) => a + num(o.cost), 0) / 100 };
+  res.json({ day: td, amt, bots: out, paper: tot, real });
+}));
 app.get("/api/live/bybot", users.requireUser, wrap(async (req, res) => {
   if (!users.hasKalshiKey(req.uid)) return res.json({ bots: {} });
   let rows = []; try { rows = await liveFor(req.uid).settled(); } catch {}
