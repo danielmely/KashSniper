@@ -115,7 +115,7 @@ test("a combo bets only when every chosen kind picks the same side", () => {
 test("a combo bot bets only when every kind in the combo agrees, and only for the admin", async () => {
   const bm = await import("../bot.js"), now = 1.8e12, mkt = (ya) => ({ ticker: "KXBTC15M-T" + ya, close: now + 297000, yesAsk: ya, noAsk: 100 - ya + 2, spot: 100, target: 100, vol: 0.001 });
   const cfg = { kinds: ["favorite", "dip"], minutes: [5], combo: { on: true, kinds: ["favorite", "dip"] }, kp: { favorite: { lo: 1, hi: 99 }, dip: { lo: 1, hi: 99 } }, sizeMode: "fixed", fixed: 5, sides: "both" };
-  const run = (c, admin, ya) => { const b = bm.createBot({ adminOk: () => admin, state: bm.newState(100) }); b.setStrategy({ mode: "preset", cfg: c }); b.setEnabled(true); b.step(now, mkt(ya)); return b.state.lots; };
+  const run = (c, admin, ya) => { const b = bm.createBot({ adminOk: () => admin, state: bm.newState(100) }); b.setStrategy({ mode: "preset", cfg: c }); b.setEnabled(true); b.step(now, mkt(ya)); b.step(now + 1600, mkt(ya)); return b.state.lots; };
   assert.equal(run(cfg, true, 70).length, 1, "both kinds agree on YES, so one combo bet");
   assert.equal(run(cfg, true, 70)[0].kind, "combo");
   assert.equal(run(cfg, true, 30).length, 0, "favorite says NO and dip says YES, so no bet");
@@ -147,4 +147,13 @@ test("the Learner sees the same inputs live as in the tester", async () => {
   const s = { close: 1700000000, won: true, tg: 100, b, p: new Uint8Array(16).fill(61) }, k = 5, x1 = LN.featAt(s, k), vol = (await import("../strategy.js")).volFromB(b, k);
   const x2 = LN.feat(61, b[k], 100, vol, k, b[k + 1], b[k + 3], b[k + 5], s.close);
   assert.ok(x1 && x2); assert.deepEqual(Array.from(x1), Array.from(x2));
+});
+
+test("a paper bet is filled a moment later at the price then on offer, and skipped when the price ran past the allowance", async () => {
+  const bm = await import("../bot.js"), now = 1.8e12, close = now + 297000, mk = (ya) => ({ ticker: "KXBTC15M-R", close, yesAsk: ya, noAsk: 100 - ya + 2, spot: 100, target: 100, vol: 0.001 });
+  const cfg = { kinds: ["favorite"], minutes: [5], kp: { favorite: { lo: 1, hi: 99 } }, sizeMode: "fixed", fixed: 5, sides: "both" };
+  const run = (later) => { const b = bm.createBot({ state: bm.newState(100) }); b.setStrategy({ mode: "preset", cfg }); b.setEnabled(true); b.step(now, mk(70)); assert.equal(b.state.lots.length, 0, "nothing fills at the very moment of the signal"); b.step(now + 1600, mk(later)); return b.state.lots; };
+  assert.equal(run(70)[0].entry, 70, "unchanged price: filled at the price seen");
+  assert.equal(run(72)[0].entry, 72, "within the allowance: pays the price on offer now");
+  assert.equal(run(75).length, 0, "price ran 5 cents: skipped like a real order");
 });

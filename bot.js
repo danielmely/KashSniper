@@ -10,6 +10,7 @@ import * as LN from "./learner.js";
 import { windowDir, streakDir, resultOf } from "./streak.js";
 
 const FILE = (id = "custom") => path.join(process.env.DATA_DIR || "./data", id === "custom" ? "bot.json" : "bot-" + id + ".json");
+const PAPER_DELAY = 1500, PAPER_SLIP = 2; // a real order takes about a second and a half to place, and pays at most this many cents over the price the bot saw; the paper bot now does the same
 const WINDOW = 25;           // seconds after a minute mark during which that part may still be bought
 const VOID_AFTER = 2 * 3600; // seconds after close with no result before a position is voided (cost refunded)
 
@@ -109,6 +110,7 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
     note(now, `Bought ${contracts} ${plan.side.toUpperCase()} at ${ask}¢ (part ${j + 1}, ${plan.minutes - j} min left).`);
   }
 
+  S.pend = []; // entries waiting for their fill (not saved: a restart just drops them)
   const yesH = []; // the yes price about every 5 s for a few minutes, for the Panic fade bet
   const spotH = []; // index price about every 10 s for the last ~80 min (lost on a restart: RSI bets wait until it has refilled)
   const closeAt = (tt) => { for (let i = spotH.length - 1; i >= 0; i--) if (spotH[i][0] <= tt) return tt - spotH[i][0] <= 90000 ? spotH[i][1] : null; return null; };
@@ -130,6 +132,7 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
       } else if ((now - lot.close) / 1000 > VOID_AFTER) { closeLot(lot, now, "voided", null, ((lot.contracts - lot.soldCnt) * lot.entry) / 100); note(now, `${lot.ticker} never reported a result: refunded.`); }
     }
     if (!mkt) return;
+    if (S.pend.length) fillPending(now, mkt);
     if (mkt.spot > 0 && (!spotH.length || now - spotH[spotH.length - 1][0] >= 10000)) { spotH.push([now, mkt.spot]); while (spotH.length && now - spotH[0][0] > 5000000) spotH.shift(); } // a few minutes of index prices, for the Cheap + momentum bet
     if (mkt.yesAsk > 0 && mkt.noAsk > 0 && (!yesH.length || now - yesH[yesH.length - 1][0] >= 5000)) { yesH.push([now, mkt.ticker, (mkt.yesAsk + 100 - mkt.noAsk) / 2]); while (yesH.length && now - yesH[0][0] > 600000) yesH.shift(); }
     const left = (mkt.close - now) / 1000;
@@ -234,10 +237,24 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
     if (contracts < 1) return note(now, `${kl(kind)} at ${m} min: stake $${stake.toFixed(2)} is less than one contract.`);
     const fee = (contracts * feeC(ask)) / 100, cost = (contracts * ask) / 100 + fee;
     if (cost > S.cash + 1e-9) return note(now, `${kl(kind)} at ${m} min: not enough cash.`);
-    const tpx = C.tp === null ? pk.tp || 0 : C.tp, tp = C.tpAbs > ask + 1 ? C.tpAbs : tpx && ask + tpx <= 99 ? ask + tpx : null, slc = C.slUsd > 0 ? Math.max(1, Math.round(C.slUsd * 100 / contracts)) : 0, slx = C.sl > 0 && slc > 0 ? Math.min(C.sl, slc) : C.sl > 0 ? C.sl : slc, sl = slx > 0 && ask - slx >= 1 ? ask - slx : 0;
-    S.cash -= cost;
-    S.lots.push({ id: ++S.seq, ticker: mkt.ticker, close: mkt.close, side: pk.side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, rsiX: pk.rsi ? pk.rsi.x : 0, rsiP: pk.rsi ? pk.rsi.p : 0, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
-    note(now, `Bought ${contracts} ${pk.side.toUpperCase()} at ${ask}¢ (${kl(kind)}${key === "trend2" ? " 2nd bet" : ""}, ${m} min left).`);    try { onEntry({ ticker: mkt.ticker, close: mkt.close, side: pk.side, ask, tier: key, kind, minute: m }); } catch {}
+    S.pend.push({ due: now + PAPER_DELAY, ticker: mkt.ticker, close: mkt.close, side: pk.side, kind, key, m, pk, contracts, seen: ask, label: kl(kind) + (key === "trend2" ? " 2nd bet" : "") }); // filled a moment later at the price then on offer (see fillPending)
+    try { onEntry({ ticker: mkt.ticker, close: mkt.close, side: pk.side, ask, tier: key, kind, minute: m }); } catch {}
+  }
+  function fillPending(now, mkt) { // like a real order: look at the price again after the delay, skip if it ran past the allowance, otherwise pay the price on offer now
+    for (const p of [...S.pend]) {
+      if (now < p.due) continue; if (p.ticker !== mkt.ticker && now < p.close) continue;
+      S.pend.splice(S.pend.indexOf(p), 1);
+      const C = S.cfg, side = p.side, ask = side === "yes" ? mkt.yesAsk : mkt.noAsk;
+      if (p.ticker !== mkt.ticker || !(ask > 0 && ask < 100) || now >= p.close - 5000) { note(now, `${p.label} at ${p.m} min: no fill, the market had no offer.`); continue; }
+      if (ask > p.seen + PAPER_SLIP) { note(now, `${p.label} at ${p.m} min: skipped, price ran from ${p.seen}¢ to ${ask}¢ (over the ${PAPER_SLIP}¢ allowance), as a real order would be.`); continue; }
+      const contracts = p.contracts, fee = (contracts * feeC(ask)) / 100, cost = (contracts * ask) / 100 + fee;
+      if (cost > S.cash + 1e-9) { note(now, `${p.label} at ${p.m} min: not enough cash.`); continue; }
+      const pk = p.pk, kind = p.kind, key = p.key, m = p.m;
+      const tpx = C.tp === null ? pk.tp || 0 : C.tp, tp = C.tpAbs > ask + 1 ? C.tpAbs : tpx && ask + tpx <= 99 ? ask + tpx : null, slc = C.slUsd > 0 ? Math.max(1, Math.round(C.slUsd * 100 / contracts)) : 0, slx = C.sl > 0 && slc > 0 ? Math.min(C.sl, slc) : C.sl > 0 ? C.sl : slc, sl = slx > 0 && ask - slx >= 1 ? ask - slx : 0;
+      S.cash -= cost;
+      S.lots.push({ id: ++S.seq, ticker: p.ticker, close: p.close, side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, rsiX: pk.rsi ? pk.rsi.x : 0, rsiP: pk.rsi ? pk.rsi.p : 0, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
+      note(now, `Bought ${contracts} ${side.toUpperCase()} at ${ask}¢${ask !== p.seen ? ` (saw ${p.seen}¢)` : ""} (${p.label}, ${m} min left).`);
+    }
   }
   function presetEntries(now, mkt, left) {
     const C = S.cfg;
@@ -313,9 +330,9 @@ export function loadState(id = "custom", presetKey = null) {
 const pending = {};
 export function forgetState(id) { clearTimeout(pending[id]); try { fs.unlinkSync(FILE(id)); } catch {} }
 export function flushState(S, id = "custom") { // write right now (used when the server is shutting down)
-  clearTimeout(pending[id]); fs.mkdirSync(path.dirname(FILE(id)), { recursive: true }); fs.writeFileSync(FILE(id), JSON.stringify({ ...S, plans: {} }));
+  clearTimeout(pending[id]); fs.mkdirSync(path.dirname(FILE(id)), { recursive: true }); fs.writeFileSync(FILE(id), JSON.stringify({ ...S, plans: {}, pend: [] }));
 }
 export function saveState(S, id = "custom") {
   clearTimeout(pending[id]);
-  pending[id] = setTimeout(() => { try { fs.mkdirSync(path.dirname(FILE(id)), { recursive: true }); fs.writeFileSync(FILE(id), JSON.stringify({ ...S, plans: {} })); } catch {} }, 500);
+  pending[id] = setTimeout(() => { try { fs.mkdirSync(path.dirname(FILE(id)), { recursive: true }); fs.writeFileSync(FILE(id), JSON.stringify({ ...S, plans: {}, pend: [] })); } catch {} }, 500);
 }
