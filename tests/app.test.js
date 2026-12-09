@@ -157,3 +157,15 @@ test("a paper bet is filled a moment later at the price then on offer, and skipp
   assert.equal(run(72)[0].entry, 72, "within the allowance: pays the price on offer now");
   assert.equal(run(75).length, 0, "price ran 5 cents: skipped like a real order");
 });
+test("the live bot ignores trades made outside the app: open money, the kill switch and in-a-trade status", async () => {
+  const { createLive, loadLive } = await import("../live.js"), posted = [], deleted = [];
+  const pos = [{ ticker: "KXBTC15M-OWN", position: 5, market_exposure: 450 }, { ticker: "KXETHD-OTHER", position: 10, market_exposure: 270 }];
+  const api = {
+    get: async (p) => (p.startsWith("/portfolio/balance") ? { balance: 10000 } : p.startsWith("/portfolio/positions") ? { market_positions: p.includes("settlement_status") ? [] : pos } : p.startsWith("/portfolio/orders") ? { orders: [{ order_id: "a", ticker: "KXBTC15M-OWN" }, { order_id: "b", ticker: "KXETHD-OTHER" }] } : {}),
+    post: async (p, b) => { posted.push(b); return {}; }, del: async (p) => { deleted.push(p); return {}; },
+  };
+  const live = createLive({ api, getKeySet: () => true, botTickers: () => new Set(["KXBTC15M-OWN"]), state: loadLive(path.join(process.env.DATA_DIR, "no-such-live.json")), persist: () => {} });
+  const v = await live.view(); assert.equal(v.openCost, 4.5, "only the app's own open bet counts, not the $2.70 held outside it");
+  await live.kill(); assert.deepEqual(posted.map((b) => b.ticker), ["KXBTC15M-OWN"], "the kill switch closes only the app's own position");
+  assert.deepEqual(deleted, ["/portfolio/events/orders/a"], "and cancels only the app's own resting order");
+});

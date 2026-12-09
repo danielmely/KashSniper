@@ -71,15 +71,21 @@ export function createLive({ api, ping = null, tell = () => {}, getKeySet, botTi
       return { ok: false, slow: true };
     } catch (e) { return { ok: false, error: String(e.message || e).slice(0, 100) }; }
   }
+  const mine = () => { if (!botTickers) return null; try { const s = new Set(botTickers()); for (const o of S.orders || []) if (o && o.ticker) s.add(o.ticker); return s; } catch { return null; } }; // tickers the app has ordered (saved ledger plus the newest orders)
   async function snapshot() { // balance + cost of open positions = what the account is worth at cost
     const [bal, pos] = await Promise.all([api.get("/portfolio/balance"), api.get("/portfolio/positions?limit=200&count_filter=position").catch(() => ({ market_positions: [] }))]); // both at once
     const balance = Number.isFinite(Number(bal.balance)) ? Number(bal.balance) : cents(bal.balance_dollars);
-    const open = ((pos && pos.market_positions) || []).reduce((a, p) => a + (Number.isFinite(Number(p.market_exposure)) ? Number(p.market_exposure) : cents(p.market_exposure_dollars)), 0);
+    const own = mine(); // only the markets this app itself bought into count; trades made outside KashCow are ignored
+    const open = ((pos && pos.market_positions) || []).filter((p) => !own || own.has(p.ticker)).reduce((a, p) => a + (Number.isFinite(Number(p.market_exposure)) ? Number(p.market_exposure) : cents(p.market_exposure_dollars)), 0);
     return { balance, open, equity: balance + open, raw: bal }; // all in cents
   }
   async function dayLoss(snap) {
     const k = dayKey(now());
     if (!S.day || S.day.key !== k) { S.day = { key: k, equity0: snap.equity }; save(); }
+    if (botTickers) { // the daily stop looks at what the app's own bets lost today, not at the whole account; read from the saved copy so placing an order never waits on it
+      if (!pnlCache || now() - pnlCache.t > 40000) pnl(40000).catch(() => {});
+      if (pnlCache && Number.isFinite(pnlCache.v.day)) return Math.max(0, Math.round(-pnlCache.v.day * 100));
+    }
     return Math.max(0, S.day.equity0 - snap.equity);
   }
   function disarm(why) { acct = null; S.endAfter = false; if (S.armed) { S.armed = false; ev("Real bot switched OFF: " + why); try { tell("stop", "🛑 Bot stopped: " + String(why).split(/[.:(]/)[0].slice(0, 60)); } catch {} } else save(); }
@@ -253,13 +259,13 @@ export function createLive({ api, ping = null, tell = () => {}, getKeySet, botTi
   async function kill() {
     disarm("kill switch"); S.stopNote = "kill"; save();
     let cancelled = 0, err = null;
-    try { const r = await api.get("/portfolio/orders?status=resting&limit=100"); for (const o of r.orders || []) { try { await api.del("/portfolio/events/orders/" + o.order_id); cancelled++; } catch (e) { err = String(e.message || e).slice(0, 100); } } } catch (e) { err = String(e.message || e).slice(0, 100); }
+    const own = mine(); try { const r = await api.get("/portfolio/orders?status=resting&limit=100"); for (const o of r.orders || []) { if (own && !own.has(o.ticker)) continue; try { await api.del("/portfolio/events/orders/" + o.order_id); cancelled++; } catch (e) { err = String(e.message || e).slice(0, 100); } } } catch (e) { err = String(e.message || e).slice(0, 100); }
     // Then exit every open position: sell YES = an "ask" at 1¢, sell NO = a "bid" at 99¢ (V2 quotes the YES leg), immediate-or-cancel so it takes whatever the book offers right now.
     let closed = 0, failed = 0;
     try {
       const r = await api.get("/portfolio/positions?limit=200&count_filter=position");
       for (const p of r.market_positions || []) {
-        const n = Number(p.position ?? p.position_fp) || 0; if (!n) continue;
+        const n = Number(p.position ?? p.position_fp) || 0; if (!n || (own && !own.has(p.ticker))) continue; // positions opened outside the app are left alone
         try {
           await api.post("/portfolio/events/orders", { ticker: p.ticker, client_order_id: `kc_exit_${p.ticker}_${now()}`.slice(0, 64), side: n > 0 ? "ask" : "bid", count: String(Math.abs(n)), price: n > 0 ? "0.01" : "0.99", time_in_force: "immediate_or_cancel", self_trade_prevention_type: "taker_at_cross" });
           closed++;
