@@ -669,15 +669,24 @@ const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e)
 app.get("/api/live/estimate", users.requireUser, wrap(async (req, res) => { // combined estimate for the chosen bots: what their past trades would have made per day if every bet were the live per-bet amount
   const ids = String(req.query.ids || "").split(",").filter((id) => id && followable(req.uid, id)).slice(0, 10), amt = Math.min(1e6, Math.max(1, Number(req.query.amt) || 5)), days = 30, from = Date.now() - days * 86400000;
   const et = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
-  const tr = ids.flatMap((id) => readTrades(id)).filter((x) => x.t >= from && Number.isFinite(x.ret)).sort((a, b) => a.t - b.t);
+  const tr = ids.flatMap((id) => readTrades(id).map((x) => ({ ...x, bot: id }))).filter((x) => x.t >= from && Number.isFinite(x.ret)).sort((a, b) => a.t - b.t);
   if (!tr.length) return res.json({ ok: true, bots: ids.length, trades: 0 });
+  // Fill rate: of the markets a bot traded on paper since this account's first real order, the share where a real order actually filled. Real orders skip or miss many signals, so paper profit is scaled by it.
+  const fr = {}, allMk = new Set(), fillMk = new Set(); let t0 = Infinity; const ords = [];
+  try { for (const ln of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (!ln) continue; try { const r = JSON.parse(ln); if (r.uid === req.uid && r.bot) { ords.push(r); if (r.t < t0) t0 = r.t; } } catch {} } } catch {}
+  if (ords.length) {
+    const fl = new Set(ords.filter((o) => Number(o.filled) > 0).map((o) => o.bot + "|" + o.ticker)), pm = {};
+    for (const x of tr) if (x.t >= t0) { const k = x.bot + "|" + x.ticker; (pm[x.bot] || (pm[x.bot] = new Set())).add(k); allMk.add(k); if (fl.has(k)) fillMk.add(k); }
+    for (const id of ids) { const m = pm[id]; if (m && m.size >= 8) fr[id] = Math.min(1, [...m].filter((k) => fl.has(k)).length / m.size); }
+  }
+  const fAll = allMk.size >= 8 ? Math.min(1, fillMk.size / allMk.size) : 1, fOf = (id) => (fr[id] != null ? fr[id] : fAll);
   const byDay = {}; for (const x of tr) (byDay[et(x.t)] || (byDay[et(x.t)] = [])).push(x);
-  const first = tr[0].t, span = Math.max(1, Math.min(days, Math.ceil((Date.now() - first) / 86400000))), out = []; let tot = 0, ddSum = 0, ddWorst = 0;
-  for (const [d, l] of Object.entries(byDay)) { let c = 0, pk = 0, dd = 0; for (const x of l) { c += x.ret * amt; pk = Math.max(pk, c); dd = Math.max(dd, pk - c); } tot += c; ddSum += dd; ddWorst = Math.max(ddWorst, dd); out.push({ d, pnl: c, dd }); }
+  const first = tr[0].t, span = Math.max(1, Math.min(days, Math.ceil((Date.now() - first) / 86400000))), out = []; let tot = 0, ptot = 0, ddSum = 0, ddWorst = 0;
+  for (const [d, l] of Object.entries(byDay)) { let c = 0, pc = 0, pk = 0, dd = 0; for (const x of l) { c += x.ret * amt * fOf(x.bot); pk = Math.max(pk, c); dd = Math.max(dd, pk - c); pc += x.ret * amt; } tot += c; ptot += pc; ddSum += dd; ddWorst = Math.max(ddWorst, dd); out.push({ d, pnl: c, dd }); }
   const today = byDay[et(Date.now())] ? out.find((o) => o.d === et(Date.now())) : null;
   let real = null; // what this account really made over the same days (settled markets, after fees), so the estimate can be checked against it
   if (users.hasKalshiKey(req.uid)) { try { const rows = await liveFor(req.uid).settled(), num = (x) => Number(x) || 0, td = et(Date.now()); let sum = 0, n = 0, tdp = 0; for (const r of rows) { const t = Date.parse(r.last_updated_ts || r.settled_time); if (!(t >= first) || num(r.market_exposure_dollars) !== 0) continue; const p = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars); sum += p; n++; if (et(t) === td) tdp += p; } real = { perDay: sum / span, today: tdp, n }; } catch {} }
-  res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt, real, thin: tr.length < 150 || span < 7 });
+  res.json({ ok: true, bots: ids.length, trades: tr.length, span, perDay: tot / span, ddPerDay: ddSum / span, worstDD: ddWorst, today: today ? { pnl: today.pnl, dd: today.dd } : { pnl: 0, dd: 0 }, amt, real, paperPerDay: ptot / span, fill: ords.length ? Math.round(fAll * 100) : null, thin: tr.length < 150 || span < 7 });
 }));
 // Last three 5-minute candles of a coin (for the live page): downloaded every 15 seconds per coin, the newest one follows the live price in between
 const cand5 = new Map();
