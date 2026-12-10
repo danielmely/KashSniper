@@ -494,6 +494,18 @@ function cashoutStudy() {
 }
 app.get("/api/admin/cashout", users.requireOwner, (_req, res) => res.json(cashoutStudy()));
 { const flag = path.join(process.env.DATA_DIR || "./data", "cashout-study-v1.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; const o = cashoutStudy(); for (const b of o) console.log("CASHOUT-STUDY " + JSON.stringify(b)); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("CASHOUT-STUDY failed " + e.message); } }, 240000); if (t.unref) t.unref(); }
+function cashoutStudy2() {
+  const out = [];
+  for (const [key, pr] of Object.entries(botmod.PRESETS)) {
+    const coin = pr.asset && hist.coinOk(pr.asset) ? pr.asset : "BTC", base = { ...pr.cfg, coin, days: 365, amount: 1000 }, rows = [];
+    for (const [name, o] of [["hold", {}], ["sell99", { tpAbs: 99 }], ["sell99 no slip", { tpAbs: 99, slip: 0 }], ["hold no slip", { slip: 0 }]]) {
+      try { const r = backtest(samplesWith(coin), { ...base, ...o }); rows.push({ run: name, trades: r.trades, win: Math.round(r.winRate * 1000) / 10, ret: Math.round(r.ret * 1000) / 10, drop: Math.round((r.maxDrawdown || 0) * 1000) / 10 }); } catch (e) { rows.push({ run: name, err: String(e.message || e) }); }
+    }
+    out.push({ bot: key, rows });
+  }
+  return out;
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "cashout-study-v2.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const b of cashoutStudy2()) console.log("CASHOUT-STUDY2 " + JSON.stringify(b)); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("CASHOUT-STUDY2 failed " + e.message); } }, 240000); if (t.unref) t.unref(); }
 app.post("/api/admin/paper/reset", users.requireOwner, (req, res) => res.json({ ok: true, reset: resetAllPaper() }));
 (() => { // one-time, on the first start after this update: the paper bots now use realistic fills, so their old profit and loss no longer compares
   const flag = path.join(process.env.DATA_DIR || "./data", "paper-realistic-reset-v1.done");
