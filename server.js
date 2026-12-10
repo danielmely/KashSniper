@@ -1408,13 +1408,19 @@ async function reportFor(req) {
     const num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; };
     const coinOf = (tk) => /^KXETH/.test(tk) ? "ETH" : /^KXSOL/.test(tk) ? "SOL" : /^KXXRP/.test(tk) ? "XRP" : /^KXDOGE/.test(tk) ? "DOGE" : /^KXBNB/.test(tk) ? "BNB" : /^KXNEAR/.test(tk) ? "NEAR" : /^KXBTC/.test(tk) ? "BTC" : "";
     const t = rows.filter((r) => num(r.fees_paid_dollars) || num(r.realized_pnl_dollars) || num(r.total_traded_dollars)).map((r) => { const o = by[r.ticker], pnl = num(r.realized_pnl_dollars) - num(r.fees_paid_dollars), cost = num(r.total_traded_dollars); return { t: Date.parse(r.last_updated_ts || r.settled_time) || 0, ticker: r.ticker, side: o ? o.side : "", minute: null, part: 0, contracts: o ? o.filled : (ent[r.ticker] ? ent[r.ticker].n : null), entry: o && o.cost && o.filled ? Math.round(o.cost / o.filled) : (ent[r.ticker] ? ent[r.ticker].c : null), cost, pnl, ret: cost ? pnl / cost : 0, reason: "", result: pnl > 0 ? "won" : "lost", coinX: coinOf(r.ticker) }; });
-    sets.push({ id: "live", label: "Live (real money)", coin: "", t });
+    { // split real-money trades by the bot that placed them (recorded per ticker; older ones are matched to a followed bot's paper trade on the same market)
+      const L = liveFor(uid), lab = (id) => (botmod.PRESETS[id] && botmod.PRESETS[id].label) || ((saved.find((m) => m.id === id) || {}).name) || id, tk = {};
+      for (const id of L.state.botIds || []) { try { for (const x of readTrades(owner ? id : ppId(uid, id))) if (x.ticker && !tk[x.ticker]) tk[x.ticker] = id; } catch {} }
+      const g = {}; for (const x of t) { const id = (ent[x.ticker] && ent[x.ticker].b) || (by[x.ticker] && by[x.ticker].bot) || tk[x.ticker] || "_other"; (g[id] ||= []).push(x); }
+      for (const [id, arr] of Object.entries(g)) sets.push({ id: "live:" + id, label: id === "_other" ? "Live, earlier trades (bot not recorded)" : lab(id) + " (live)", coin: "", t: arr, live: true });
+    }
   }
   for (const { id, label, coin: coin0, t: all } of sets) {
     const t = all.filter((x) => x.t >= from && x.t <= to), coin = coin0;
     const wins = t.filter((x) => x.pnl > 0), loss = t.filter((x) => x.pnl <= 0), pnl = t.reduce((a, x) => a + x.pnl, 0), cost = t.reduce((a, x) => a + x.cost, 0);
     const sum = (a) => a.reduce((q, x) => q + x.pnl, 0);
-    out.bots.push({ id, label, coin, trades: t.length, wins: wins.length, losses: loss.length, winRate: t.length ? wins.length / t.length : null, pnl, wagered: cost, roi: cost ? pnl / cost : null, avgWin: wins.length ? sum(wins) / wins.length : null, avgLoss: loss.length ? sum(loss) / loss.length : null, best: t.length ? Math.max(...t.map((x) => x.pnl)) : null, worst: t.length ? Math.min(...t.map((x) => x.pnl)) : null, first: t.length ? t[0].t : null, last: t.length ? t[t.length - 1].t : null });
+    const ex = (() => { const tt = t.map((x) => x.t).filter(Boolean), f = tt.length ? Math.min(...tt) : 0, l = tt.length ? Math.max(...tt) : 0, span = f ? Math.max(1, (l - f) / 86400000) : 0, en = t.filter((x) => x.entry != null && Number(x.entry) > 0).map((x) => { const e = Number(x.entry); return e <= 1 ? e * 100 : e; }), need = en.length ? en.reduce((a, b) => a + b, 0) / en.length / 100 : null; return { firstT: f, lastT: l, liveDays: span, needWin: need, proj30: span ? Math.round((pnl / span) * 30 * 100) / 100 : null, perDay: span ? Math.round((pnl / span) * 100) / 100 : null }; })();
+    out.bots.push({ ...ex, id, label, coin, trades: t.length, wins: wins.length, losses: loss.length, winRate: t.length ? wins.length / t.length : null, pnl, wagered: cost, roi: cost ? pnl / cost : null, avgWin: wins.length ? sum(wins) / wins.length : null, avgLoss: loss.length ? sum(loss) / loss.length : null, best: t.length ? Math.max(...t.map((x) => x.pnl)) : null, worst: t.length ? Math.min(...t.map((x) => x.pnl)) : null, first: t.length ? t[0].t : null, last: t.length ? t[t.length - 1].t : null });
     for (const x of t) {
       const k = day(x.t) + "|" + id, d = dmap[k] || (dmap[k] = { date: day(x.t), id, label, coin, trades: 0, wins: 0, pnl: 0 });
       d.trades++; if (x.pnl > 0) d.wins++; d.pnl += x.pnl;
