@@ -1313,7 +1313,7 @@ const botFor = (req, write = false) => {
   const m = saved.find((x) => x.id === key);
   return m && bots[key] && savedOwned(m, uid) ? { id: key, iid: key, b: bots[key] } : null;
 };
-const botOut = (b, id) => { const a = assetFor(id), m = a === "BTC" ? currentBtcMarket() : currentCoinMarket(a), o = b.summary(Date.now(), m && m.ticker), s = saved.find((x) => x.id === id); if (s) o.meta = { saved: true, name: s.name, tester: s.tester, test: s.test, created: s.created }; return o; };
+const botOut = (b, id) => { const a = assetFor(id), m = a === "BTC" ? currentBtcMarket() : currentCoinMarket(a), o = b.summary(Date.now(), m && m.ticker), s = saved.find((x) => x.id === id); if (s) o.meta = { saved: true, name: s.name, tester: s.tester, test: s.test, created: s.created, pending: !!s.pending }; return o; };
 // ---- Reports: totals and every trade for the preset bots over any date range ----
 async function reportFor(req) {
   const from = Number(req.query.from) || 0, to = Number(req.query.to) || Date.now() + 86400000, tz = Number(req.query.tz) || 0; // tz = minutes behind UTC, like Date.getTimezoneOffset()
@@ -1390,6 +1390,19 @@ app.post("/api/saved", mySaved, (req, res) => {
   saved.push(m); saveSaved(); mkSaved(m);
   res.json({ id: m.id, name: m.name });
 });
+// Replace a saved bot's settings with what is now in the tester. The bot keeps its id, so a live bot following it keeps following. If it is in a bet right now (or about to be), the new settings wait and apply the moment that bet settles.
+const botBusy = (id) => { const b = bots[id]; return !!b && ((b.state.lots || []).length > 0 || (b.state.pend || []).length > 0); };
+const applySaved = (m, t) => { m.tester = t; delete m.pending; m.test = testSummary(t); saveSaved(); const b = bots[m.id]; if (b) b.setStrategy({ cfg: botmod.cleanCfg(t, {}) }); };
+app.post("/api/saved/replace", mySaved, (req, res) => {
+  const m = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (!m) return res.status(404).json({ error: "That saved bot was not found." });
+  const t = (req.body && req.body.tester) || {}; if (!users.isOwner(req.uid)) { delete t.combo; delete t.flip; } if (!users.isOwner(req.uid)) t.kinds = (Array.isArray(t.kinds) ? t.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin));
+  if (!botmod.cleanCfg(t, {}).kinds.length) return res.status(400).json({ error: "Pick at least one kind of bet first." });
+  if (m.blocked) return res.status(400).json({ error: "This bot cannot be changed." });
+  const nt = { ...t, coin: coinFor(t.coin, req.uid), days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 };
+  if (botBusy(m.id)) { m.pending = nt; saveSaved(); return res.json({ id: m.id, name: m.name, pending: true }); }
+  applySaved(m, nt); res.json({ id: m.id, name: m.name, applied: true });
+});
+{ const iv = setInterval(() => { for (const m of saved) if (m.pending && !botBusy(m.id)) { try { applySaved(m, m.pending); } catch {} } }, 2000); if (iv.unref) iv.unref(); }
 app.post("/api/saved/rename", mySaved, (req, res) => { const m = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)), n = cleanName(req.body && req.body.name); if (!m || !n) return res.status(400).json({}); m.name = n; saveSaved(); res.json({ id: m.id, name: m.name }); });
 app.post("/api/saved/duplicate", mySaved, (req, res) => {
   const m0 = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (!m0) return res.status(404).json({});

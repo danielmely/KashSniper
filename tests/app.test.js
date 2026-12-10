@@ -178,3 +178,11 @@ test("flip guard: admin-only exit sells for +1c in the last minute when the pric
   const off = backtest(samples, base), on = backtest(samples, { ...base, flip: 1 });
   assert.ok(on.pnl > off.pnl, "selling at a profit beats holding a bet that loses");
 });
+
+test("replacing a saved bot's settings changes what it bets on and keeps its history", async () => {
+  const botmod = await import("../bot.js");
+  const st = botmod.newState(100, "trend15"); st.mode = "preset"; st.preset = null; st.cfg = botmod.cleanCfg({ kinds: ["trend"], minutes: [4] }, {});
+  const b = botmod.createBot({ state: st, canTrade: () => null }); st.realized = 5;
+  b.setStrategy({ cfg: botmod.cleanCfg({ kinds: ["favorite"], minutes: [3], sl: 10 }, {}) });
+  assert.deepEqual(b.state.cfg.kinds, ["favorite"]); assert.deepEqual(b.state.cfg.minutes, [3]); assert.equal(b.state.cfg.sl, 10); assert.equal(b.state.realized, 5);
+});
