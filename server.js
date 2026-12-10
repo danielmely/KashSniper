@@ -506,6 +506,26 @@ function cashoutStudy2() {
   return out;
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "cashout-study-v2.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const b of cashoutStudy2()) console.log("CASHOUT-STUDY2 " + JSON.stringify(b)); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("CASHOUT-STUDY2 failed " + e.message); } }, 240000); if (t.unref) t.unref(); }
+function cashoutStudy3() {
+  const seen = new Set(), list = [];
+  const add = (name, cfg, coin) => { if (!cfg || !(cfg.kinds || []).length || cfg.kinds.includes("learner") || (cfg.combo && cfg.combo.on)) return; const c = hist.coinOk(coin) ? coin : "BTC", key = JSON.stringify([c, cfg.kinds, cfg.minutes, cfg.kp, cfg.sides, cfg.sizeMode, cfg.fixed, cfg.pct, cfg.maxBet, cfg.stack, cfg.sl, cfg.tp]); if (seen.has(key) || list.length >= 250) return; seen.add(key); list.push({ name, cfg, coin: c }); };
+  for (const [k, pr] of Object.entries(botmod.PRESETS)) add("preset " + pr.label, pr.cfg, pr.asset || "BTC");
+  for (const m of saved) add("saved " + m.name, m.tester, (m.tester || {}).coin);
+  for (const [id, b] of Object.entries(bots)) if (!botmod.PRESETS[id] && !ppMeta[id] && !saved.some((m) => m.id === id)) add("custom " + id.slice(0, 8), b.state.cfg, assetFor(id));
+  const out = []; let better = 0, worse = 0;
+  for (const x of list) {
+    try {
+      const base = { ...x.cfg, coin: x.coin, days: 365, amount: 1000, tpAbs: 0, flip: 0 }, smp = samplesWith(x.coin);
+      const h = backtest(smp, base), s9 = backtest(smp, { ...base, tpAbs: 99, _xslip: 0 });
+      if (!h.trades) continue;
+      const f = (r) => ({ n: r.trades, win: Math.round(r.winRate * 1000) / 10, ret: Math.round(r.ret * 1000) / 10, dd: Math.round((r.maxDrawdown || 0) * 1000) / 10 });
+      const a = f(h), b = f(s9); if (b.ret > a.ret) better++; else worse++;
+      out.push({ bot: x.name, coin: x.coin, hold: a, sell99: b });
+    } catch (e) { out.push({ bot: x.name, err: String(e.message || e).slice(0, 80) }); }
+  }
+  return { out, better, worse };
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "cashout-study-v3.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; const r = cashoutStudy3(); for (const b of r.out) console.log("CASHOUT-STUDY3 " + JSON.stringify(b)); console.log("CASHOUT-STUDY3-SUMMARY " + JSON.stringify({ bots: r.out.length, sell99Better: r.better, holdBetterOrEqual: r.worse })); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("CASHOUT-STUDY3 failed " + e.message); } }, 240000); if (t.unref) t.unref(); }
 app.post("/api/admin/paper/reset", users.requireOwner, (req, res) => res.json({ ok: true, reset: resetAllPaper() }));
 (() => { // one-time, on the first start after this update: the paper bots now use realistic fills, so their old profit and loss no longer compares
   const flag = path.join(process.env.DATA_DIR || "./data", "paper-realistic-reset-v1.done");
