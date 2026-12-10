@@ -1495,6 +1495,34 @@ app.post("/api/saved/duplicate", mySaved, (req, res) => {
 });
 app.post("/api/saved/delete", mySaved, (req, res) => { const i = saved.findIndex((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (i < 0) return res.status(404).json({}); const [m] = saved.splice(i, 1); delete bots[m.id]; botmod.forgetState(m.id); saveSaved(); res.json({ ok: true }); });
 
+// ---- sharing: send a saved bot's settings to another user. They see it in Presets and choose to add it (a copy), or decline. ----
+const SHARE_FILE = path.join(process.env.DATA_DIR || "./data", "shares.json");
+let shares = (() => { try { const j = JSON.parse(fs.readFileSync(SHARE_FILE, "utf8")); return j && typeof j === "object" ? j : {}; } catch { return {}; } })();
+const saveShares = () => { try { fs.mkdirSync(path.dirname(SHARE_FILE), { recursive: true }); fs.writeFileSync(SHARE_FILE, JSON.stringify(shares)); } catch {} };
+const shareSent = new Map();
+app.post("/api/saved/share", mySaved, (req, res) => {
+  const m = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (!m) return res.status(404).json({ error: "That saved bot was not found." });
+  const now = Date.now(), L = (shareSent.get(req.uid) || []).filter((t) => now - t < 3600000); if (L.length >= 20) return res.status(429).json({ error: "You have shared a lot of bots in the last hour. Try again later." });
+  const to = users.uidByEmail(req.body && req.body.email), okMsg = { ok: true, message: "Sent, if that email has an account." }; // same answer whether or not the account exists, so emails cannot be looked up
+  L.push(now); shareSent.set(req.uid, L);
+  if (!to || to === req.uid) return res.json(okMsg);
+  const box = shares[to] || (shares[to] = []);
+  if (box.length >= 20 || box.some((x) => x.from === req.uid && x.src === m.id)) return res.json(okMsg);
+  box.push({ id: "h" + now.toString(36) + Math.random().toString(36).slice(2, 5), from: req.uid, by: users.shareName(req.uid), src: m.id, name: m.name, tester: JSON.parse(JSON.stringify(m.tester || {})), test: m.test || null, t: now }); saveShares();
+  res.json(okMsg);
+});
+app.get("/api/saved/inbox", mySaved, (req, res) => res.json({ items: (shares[req.uid] || []).map((x) => ({ id: x.id, by: x.by, name: x.name, t: x.t, test: x.test })) }));
+app.post("/api/saved/inbox/accept", mySaved, (req, res) => {
+  const box = shares[req.uid] || [], i = box.findIndex((x) => x.id === (req.body && req.body.id)); if (i < 0) return res.status(404).json({ error: "That shared bot is no longer there." });
+  if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
+  const t = JSON.parse(JSON.stringify(box[i].tester || {})); if (!users.isOwner(req.uid)) { delete t.combo; delete t.flip; t.kinds = (Array.isArray(t.kinds) ? t.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin)); }
+  if (!botmod.cleanCfg(t, {}).kinds.length) { box.splice(i, 1); saveShares(); return res.status(400).json({ error: "That bot has no bets this account can use." }); }
+  const m = { id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName(box[i].name) || "Shared bot", tester: { ...t, coin: coinFor(t.coin, req.uid), days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 }, created: Date.now(), uid: req.uid };
+  m.test = testSummary(m.tester); saved.push(m); saveSaved(); mkSaved(m); box.splice(i, 1); if (!box.length) delete shares[req.uid]; saveShares();
+  res.json({ id: m.id, name: m.name });
+});
+app.post("/api/saved/inbox/decline", mySaved, (req, res) => { const box = shares[req.uid] || [], i = box.findIndex((x) => x.id === (req.body && req.body.id)); if (i >= 0) { box.splice(i, 1); if (!box.length) delete shares[req.uid]; saveShares(); } res.json({ ok: true }); });
+
 // ---- API ----
 const asNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : NaN; };
 // How fast Bitcoin is moving right now, in dollars, and where it stands against the open market's target.

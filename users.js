@@ -193,3 +193,6 @@ const ownerEmail = () => String(process.env.OWNER_EMAIL || "").trim().toLowerCas
 export const isOwner = (uid) => { const u = load().users[uid]; return !!u && !!ownerEmail() && u.email === ownerEmail(); };
 export const optUid = (req) => authFromToken(tokenFromReq(req)) || null; // signed-in user if any, else null (never rejects)
 export const reqIsOwner = (req) => { const uid = optUid(req); return !!uid && isOwner(uid); };
+
+export const uidByEmail = (e) => { const x = norm(e); const u = x ? Object.values(load().users).find((v) => v.email === x) : null; return u ? u.id : null; };
+export const shareName = (uid) => { const u = load().users[uid]; return u ? (u.nick || u.chatName || "Another user") : "Another user"; };
