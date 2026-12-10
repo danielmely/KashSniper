@@ -138,13 +138,17 @@ export function load() {
 
 // Every settled market of one series closing after fromSec: recent ones come from the live endpoint, older ones from the historical endpoint.
 // Admin cancel: bumping the epoch makes every running download stop reading, keep what it already has and finish; `paused` also stops the automatic keepers until resumed.
-let epoch = 0, paused = false;
-export const downloadsPaused = () => paused;
-export function cancelDownloads() { epoch++; paused = true; }
-export function resumeDownloads() { paused = false; }
-export function pauseDownloads() { paused = true; } // lets what is running finish its pass, but starts nothing new until resumed
+// Admin controls act on one market type at a time ("crypto" or "comm"); a stop bumps that group's epoch, so running downloads of the other group are untouched.
+const COMM_COINS = new Set(["WTI", "BRENT", "NATGAS", "COPPER", "PLATINUM", "PALLADIUM", "GOLD", "SILVER"]);
+export const grp = (a) => (COMM_COINS.has(a) ? "comm" : "crypto");
+const grpSeries = (series) => { for (const [c, v] of Object.entries(COINS)) if (v.series === series) return grp(c); return "crypto"; };
+const EP = { crypto: 0, comm: 0 }, PA = { crypto: false, comm: false }, gs = (g) => (g === "crypto" || g === "comm" ? [g] : ["crypto", "comm"]);
+export const downloadsPaused = (g) => (g === "crypto" || g === "comm" ? PA[g] : PA.crypto && PA.comm);
+export function cancelDownloads(g) { for (const x of gs(g)) { EP[x]++; PA[x] = true; } }
+export function resumeDownloads(g) { for (const x of gs(g)) PA[x] = false; }
+export function pauseDownloads(g) { for (const x of gs(g)) PA[x] = true; } // lets what is running finish its pass, but starts nothing new until resumed
 async function listSettled(series, fromSec, phase = () => {}) {
-  const ep = epoch, out = new Map();
+  const G = grpSeries(series), ep = EP[G], out = new Map();
   const take = (m, live) => {
     if (m.result !== "yes" && m.result !== "no") return;
     const close = Date.parse(m.close_time) / 1000; if (!(close >= fromSec) || out.has(close) || !(num(m.floor_strike) > 0)) return;
@@ -157,7 +161,7 @@ async function listSettled(series, fromSec, phase = () => {}) {
       const j = await feeds.getJson(u.toString());
       for (const m of j.markets || []) take(m, live);
       cursor = j.cursor || ""; pages++; phase(label + " " + pages);
-    } while (cursor && pages < 80 && ep === epoch);
+    } while (cursor && pages < 80 && ep === EP[G]);
   };
   let err = null;
   try { await pageAll("/markets", { series_ticker: series, status: "settled", min_close_ts: String(Math.floor(fromSec)) }, true, "recent markets"); } catch (e) { err = "recent markets: " + String(e.message || e).slice(0, 120); }
@@ -173,7 +177,7 @@ async function readPath(series, m) {
 
 export async function run({ days = 60, budgetMs = 40 * 60 * 1000, workersN = 3 } = {}) {
   if (state.status === "running") return;
-  const ep = epoch, asset = activeAsset, series = activeSeries();
+  const G = grp(activeAsset), ep = EP[G], asset = activeAsset, series = activeSeries();
   const fresh = samples.filter((s) => !s.deep).length === 0; // first run publishes progressively; later runs swap at the end
   const next = fresh ? samples : [];
   Object.assign(state, { status: "running", sampled: 0, used: 0, skipped: 0, seriesDone: 0, seriesTotal: 1, started: Date.now(), error: null, warn: null });
@@ -187,7 +191,7 @@ export async function run({ days = 60, budgetMs = 40 * 60 * 1000, workersN = 3 }
     const worker = async () => {
       for (;;) {
         const m = queue.shift(); if (!m) return;
-        if (ep !== epoch) { queue.length = 0; return; } // cancelled by the admin
+        if (ep !== EP[G]) { queue.length = 0; return; } // cancelled by the admin
         if (asset !== activeAsset) return; // switched to another token mid-download
         try {
           const { path: p, valid } = await readPath(series, m);
@@ -209,7 +213,7 @@ export async function run({ days = 60, budgetMs = 40 * 60 * 1000, workersN = 3 }
     }
     if (asset !== activeAsset) return;
     if (!fresh) { if (next.length) samples = mergeKeep(samples, next); } else samples = next.slice(); // new array so cached strategies are recomputed with the Bitcoin data
-    if (ep !== epoch) { state.status = "idle"; if (samples.length) save(); return; } // cancelled: keep what was read, and do not count it as finished
+    if (ep !== EP[G]) { state.status = "idle"; if (samples.length) save(); return; } // cancelled: keep what was read, and do not count it as finished
     state.status = "done"; state.finished = Date.now();
     if (samples.length) save();
   } catch (e) {
@@ -247,7 +251,7 @@ export const deep = { status: "idle", days: 0, phase: "", done: 0, total: 0, add
 export async function deepRun(days, perDay = 12) {
   if (deep.status === "running") return false;
   days = Math.max(1, Math.min(365, Math.round(days) || 30));
-  const ep = epoch, asset = activeAsset, series = activeSeries();
+  const G = grp(activeAsset), ep = EP[G], asset = activeAsset, series = activeSeries();
   Object.assign(deep, { status: "running", days, phase: "Listing past markets", done: 0, total: 0, added: 0, started: Date.now(), finished: 0, error: null, warn: null });
   try {
     const have = new Set(samples.map((s) => s.close)), byDay = new Map(); // anything already saved is never downloaded twice
@@ -257,7 +261,7 @@ export async function deepRun(days, perDay = 12) {
     const queue = [];
     for (const arr of byDay.values()) { arr.sort((a, b) => a.close - b.close); const n = Math.min(perDay, arr.length); for (let i = 0; i < n; i++) queue.push(arr[Math.floor(((i + 0.5) * arr.length) / n)]); }
     deep.total = queue.length; deep.phase = "Reading prices"; const fresh = [];
-    const worker = async () => { for (;;) { const m = queue.shift(); if (!m || asset !== activeAsset) return; if (ep !== epoch) { queue.length = 0; return; }
+    const worker = async () => { for (;;) { const m = queue.shift(); if (!m || asset !== activeAsset) return; if (ep !== EP[G]) { queue.length = 0; return; }
       try { const { path: p, valid } = await readPath(series, m); if (valid >= 1) fresh.push({ cat: CATEGORY, asset, close: m.close, won: m.won, ev: m.ev, tg: m.tg, b: null, p, deep: true }); }
       catch (e) { deep.warn = String(e.message || e).slice(0, 160); }
       deep.done++; await sleep(paceMs); } };
@@ -269,7 +273,7 @@ export async function deepRun(days, perDay = 12) {
       for (const s of fresh) s.b = buildBtc(map, s.close);
       const ok = fresh.filter((s) => s.b); samples = mergeKeep(samples, ok); deep.added = ok.length; saveDeep();
     }
-    if (ep !== epoch) { deep.status = "idle"; deep.finished = 0; return true; } // cancelled: keep what was read, so the next pass finishes the rest
+    if (ep !== EP[G]) { deep.status = "idle"; deep.finished = 0; return true; } // cancelled: keep what was read, so the next pass finishes the rest
     deep.status = "done"; deep.finished = Date.now();
   } catch (e) { deep.status = "error"; deep.error = String(e.message || e).slice(0, 200); }
   return true;
@@ -301,7 +305,7 @@ export async function deepRunFor(a, days, perDay = 12, viaKeeper = false) {
   if (a === "BTC" || !coinOk(a)) return deepRun(days, perDay);
   const S = XS(a), d = S.deep; if (d.status === "running" || (!viaKeeper && keep[a] && keep[a].status === "running")) return false;
   days = Math.max(1, Math.min(365, Math.round(days) || 30));
-  const ep = epoch, { series, product } = COINS[a];
+  const G = grp(a), ep = EP[G], { series, product } = COINS[a];
   Object.assign(d, { status: "running", days, phase: "Listing past markets", done: 0, total: 0, added: 0, started: Date.now(), finished: 0, error: null, warn: null });
   try {
     const byDay = new Map();
@@ -312,7 +316,7 @@ export async function deepRunFor(a, days, perDay = 12, viaKeeper = false) {
     const queue = [];
     for (const arr of byDay.values()) { arr.sort((x, y) => x.close - y.close); const n = Math.min(perDay, arr.length); for (let i = 0; i < n; i++) queue.push(arr[Math.floor(((i + 0.5) * arr.length) / n)]); }
     d.total = queue.length; d.phase = "Reading prices"; const fresh = [];
-    const worker = async () => { for (;;) { const m = queue.shift(); if (!m) return; if (ep !== epoch) { queue.length = 0; return; }
+    const worker = async () => { for (;;) { const m = queue.shift(); if (!m) return; if (ep !== EP[G]) { queue.length = 0; return; }
       try { const { path: p, valid } = await readPath(series, m); if (valid >= 1) fresh.push({ cat: CATEGORY, asset: a, close: m.close, won: m.won, ev: m.ev, tg: m.tg, b: null, p, deep: true }); }
       catch (e) { d.warn = String(e.message || e).slice(0, 160); }
       d.done++; await sleep(paceMs); } };
@@ -323,7 +327,7 @@ export async function deepRunFor(a, days, perDay = 12, viaKeeper = false) {
       for (const s of fresh) s.b = buildCoin(map, s.close);
       const ok = fresh.filter((s) => s.b); if (ok.length) addSamples(a, ok); d.added = ok.length; saveDeepFor(a);
     }
-    if (ep !== epoch) { d.status = "idle"; d.finished = 0; return true; }
+    if (ep !== EP[G]) { d.status = "idle"; d.finished = 0; return true; }
     d.status = "done"; d.finished = Date.now();
   } catch (e) { d.status = "error"; d.error = String(e.message || e).slice(0, 200); }
   return true;
@@ -344,12 +348,12 @@ const KS = (a) => keep[a] || (keep[a] = { status: "idle", phase: "", done: 0, to
 // Every settled market of the last `days` that is not saved yet (all of them, not a sample).
 export async function recentFor(a, days = 60, budgetMs = 40 * 60 * 1000) {
   if (!coinOk(a) || a === "BTC") return 0;
-  const ep = epoch, S = XS(a), k = KS(a), { series, product } = COINS[a];
+  const G = grp(a), ep = EP[G], S = XS(a), k = KS(a), { series, product } = COINS[a];
   const { markets, warn } = await listSettled(series, Date.now() / 1000 - days * 86400, (t) => { k.phase = "Listing " + COINS[a].label + " markets (" + t + ")"; });
   if (warn) k.error = warn;
   const held = new Set(S.samples.map((x) => x.close)), queue = markets.filter((m) => !held.has(m.close)).sort((x, y) => y.close - x.close);
   k.total = queue.length; k.done = 0; k.phase = "Reading " + COINS[a].label + " prices"; const t0 = Date.now(), fresh = [];
-  const worker = async () => { for (;;) { const m = queue.shift(); if (!m) return; if (ep !== epoch) { queue.length = 0; return; }
+  const worker = async () => { for (;;) { const m = queue.shift(); if (!m) return; if (ep !== EP[G]) { queue.length = 0; return; }
     try { const { path: p, valid } = await readPath(series, m); if (valid >= 1) fresh.push({ cat: CATEGORY, asset: a, close: m.close, won: m.won, ev: m.ev, tg: m.tg, b: null, p, deep: false }); } catch (e) { k.error = String(e.message || e).slice(0, 160); }
     k.done++; if (Date.now() - t0 > budgetMs) { queue.length = 0; return; } await sleep(paceMs); } };
   await Promise.all(Array.from({ length: 3 }, worker));
@@ -362,19 +366,20 @@ export async function recentFor(a, days = 60, budgetMs = 40 * 60 * 1000) {
 }
 // One pass for one coin: first time everything (60 days of every market + a year sampled), afterwards only what is new.
 export let onKeep = null; export const setOnKeep = (f) => { onKeep = f; }; // server hook: told when a coin's first full download finishes or fails
-export async function keepCoin(a) {
+export const forceDeepFor = (a) => { KS(a).lastDeep = 0; };
+export async function keepCoin(a, force = false) {
   if (!coinOk(a) || a === "BTC") return false;
-  if (paused) return false; const ep = epoch;
+  const G = grp(a); if (PA[G] && !force) return false; const ep = EP[G];
   const S = XS(a), k = KS(a); if (k.status === "running" || S.deep.status === "running") return false;
   Object.assign(k, { status: "running", error: null, added: 0 });
   try {
     const first = !S.samples.length;
-    k.added += await recentFor(a, first ? 60 : 3); if (ep !== epoch) { k.status = "idle"; k.phase = ""; return true; } // cancelled
+    k.added += await recentFor(a, first ? 60 : 3); if (ep !== EP[G]) { k.status = "idle"; k.phase = ""; return true; } // cancelled
     if (first || Date.now() - k.lastDeep > 23 * 3600 * 1000) { // a year of sampled markets; later passes only add the days that are new
       k.phase = "Reading " + COINS[a].label + " year of history"; const n0 = S.samples.length;
-      S.deep.status = "idle"; await deepRunFor(a, 365, 12, true); k.added += Math.max(0, S.samples.length - n0); k.lastDeep = ep === epoch ? Date.now() : 0;
+      S.deep.status = "idle"; await deepRunFor(a, 365, 12, true); k.added += Math.max(0, S.samples.length - n0); k.lastDeep = ep === EP[G] ? Date.now() : 0;
     }
-    if (ep !== epoch) { k.status = "idle"; k.phase = ""; return true; }
+    if (ep !== EP[G]) { k.status = "idle"; k.phase = ""; return true; }
     k.status = "done"; k.phase = ""; k.lastCheck = Date.now();
     if (first && onKeep) { try { onKeep({ coin: a, label: COINS[a].label, ok: true, count: S.samples.length }); } catch {} }
   } catch (e) { k.status = "error"; k.error = String(e.message || e).slice(0, 200); if (onKeep && !S.samples.length) { try { onKeep({ coin: a, label: COINS[a].label, ok: false, error: k.error }); } catch {} } }
@@ -396,16 +401,16 @@ export function loadRecentBtc() {
     return rows.length;
   } catch { return 0; }
 }
-export async function keepBtc() {
-  if (activeAsset !== "BTC" || paused) return false;
-  const ep = epoch, k = KS("BTC"); if (k.status === "running" || deep.status === "running" || state.status === "running") return false;
+export async function keepBtc(force = false) {
+  if (activeAsset !== "BTC" || (PA.crypto && !force)) return false;
+  const G = "crypto", ep = EP[G], k = KS("BTC"); if (k.status === "running" || deep.status === "running" || state.status === "running") return false;
   Object.assign(k, { status: "running", error: null, added: 0 });
   try {
     const n0 = samples.length, first = !samples.some((s) => !s.deep);
     await run({ days: first ? 60 : 3 }); // only markets not saved yet are downloaded
-    saveRecentBtc(); if (ep !== epoch) { k.status = "idle"; k.phase = ""; return true; } // cancelled
-    if (!deep.finished || Date.now() - k.lastDeep > 23 * 3600 * 1000) { deep.status = "idle"; await deepRun(365, 12); k.lastDeep = ep === epoch ? Date.now() : 0; }
-    k.added = Math.max(0, samples.length - n0); if (ep !== epoch) { k.status = "idle"; k.phase = ""; return true; } k.status = "done"; k.phase = ""; k.lastCheck = Date.now();
+    saveRecentBtc(); if (ep !== EP[G]) { k.status = "idle"; k.phase = ""; return true; } // cancelled
+    if (!deep.finished || Date.now() - k.lastDeep > 23 * 3600 * 1000) { deep.status = "idle"; await deepRun(365, 12); k.lastDeep = ep === EP[G] ? Date.now() : 0; }
+    k.added = Math.max(0, samples.length - n0); if (ep !== EP[G]) { k.status = "idle"; k.phase = ""; return true; } k.status = "done"; k.phase = ""; k.lastCheck = Date.now();
   } catch (e) { k.status = "error"; k.error = String(e.message || e).slice(0, 200); }
   return true;
 }

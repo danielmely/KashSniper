@@ -56,12 +56,19 @@ async function pregame(x) {
   let best = null; for (const k of j.candlesticks || []) { const e = Number(k.end_period_ts); if (e > t) continue; const bid = c100(k.yes_bid && k.yes_bid.close_dollars), ask = c100(k.yes_ask && k.yes_ask.close_dollars), pr = c100(k.price && k.price.close_dollars); const p = bid != null && ask != null && bid > 0 && ask > 0 && ask >= bid && ask - bid <= 20 ? Math.round((bid + ask) / 2) : pr; if (p != null && p >= 1 && p <= 99 && (!best || e >= best.e)) best = { e, p }; }
   return best ? best.p : null;
 }
-export async function run(days = 365, maxPerLeague = 2500) {
-  if (state.status === "running") return false;
+let epochS = 0, pausedS = false;
+export const isPaused = () => pausedS;
+export function cancel() { epochS++; pausedS = true; }
+export function pause() { pausedS = true; }
+export function resume() { pausedS = false; }
+export async function run(days = 365, maxPerLeague = 2500, force = false) {
+  if (state.status === "running" || (pausedS && !force)) return false;
+  const ep = epochS; if (force) pausedS = false;
   Object.assign(state, { status: "running", done: 0, phase: "Starting", started: Date.now(), error: null });
   const from = Math.floor(Date.now() / 1000 - days * 86400), have = new Map(rows.map((x) => [x.e, x]));
   try {
     for (const [series, name] of LEAGUES) {
+      if (ep !== epochS) { state.status = "idle"; state.phase = ""; rows = [...have.values()].filter((x) => x.c >= from).sort((a, b) => a.c - b.c); state.count = rows.length; save(); return true; } // stopped by the admin: keep what was read
       state.phase = "Listing " + name + " games";
       const cands = new Map();
       for (const [ep, q, live] of [["/markets", { status: "settled", min_close_ts: String(from) }, true], ["/historical/markets", {}, false]]) {
@@ -76,7 +83,7 @@ export async function run(days = 365, maxPerLeague = 2500) {
       let list = [...cands.values()].sort((a, b) => a.c - b.c);
       if (list.length > maxPerLeague) { const k = list.length / maxPerLeague; list = Array.from({ length: maxPerLeague }, (_, i) => list[Math.floor(i * k)]); }
       state.phase = "Reading " + name + " prices (" + list.length + " games)"; state.sub = 0;
-      let i = 0; const worker = async () => { while (i < list.length) { const x = list[i++]; state.sub = i / list.length; const p = await pregame(x); if (p != null) have.set(x.e, { s: x.s, e: x.e, w: x.w, c: x.c, r: x.r, p, v: x.v }); await sleep(60); } };
+      let i = 0; const worker = async () => { while (i < list.length && ep === epochS) { const x = list[i++]; state.sub = i / list.length; const p = await pregame(x); if (p != null) have.set(x.e, { s: x.s, e: x.e, w: x.w, c: x.c, r: x.r, p, v: x.v }); await sleep(60); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
       state.done++; state.sub = 0; rows = [...have.values()]; state.count = rows.length; if (state.done % 4 === 0) save();
     }

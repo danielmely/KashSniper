@@ -1001,21 +1001,36 @@ const dlStatus = () => { const run = []; for (const c of ["BTC", ...ALT]) { cons
 app.get("/api/admin/downloads", users.requireOwner, (_req, res) => res.json(dlStatus()));
 app.post("/api/admin/downloads/cancel", users.requireOwner, (_req, res) => { hist.cancelDownloads(); res.json(dlStatus()); });
 app.post("/api/admin/downloads/resume", users.requireOwner, (_req, res) => { hist.resumeDownloads(); res.json(dlStatus()); });
-let kickKeeper = null;
-const dlInfo = () => {
+// Admin Downloads page: one market type at a time ("crypto", "comm" or "sports"). Each page lists and controls only its own downloads.
+const dlMode = (m) => (m === "comm" || m === "sports" ? m : "crypto");
+const dlCoins = (mode) => (mode === "sports" ? ["SPORTS"] : ["BTC", ...ALT].filter((c) => hist.COINS[c] && hist.grp(c) === (mode === "comm" ? "comm" : "crypto")));
+const dlQ = []; let dlBusy = false; // started downloads run one at a time, to stay inside Kalshi's rate limit
+const dlJob = (c) => (c === "SPORTS" ? sports.run(365, 2500, true) : c === "BTC" ? hist.keepBtc(true) : hist.keepCoin(c, true));
+async function dlPump() { if (dlBusy) return; dlBusy = true; try { while (dlQ.length) { const c = dlQ.shift(); try { await dlJob(c); } catch (e) { console.error("download", c, e.message || e); } } } finally { dlBusy = false; } }
+const dlEnqueue = (c) => { if (c !== "SPORTS") hist.forceDeepFor(c); if (!dlQ.includes(c)) dlQ.push(c); dlPump(); };
+const dlRows = (mode) => {
   const D = 86400000, dayStart = Math.floor((Date.now() - 5 * 3600000) / D) * D + 5 * 3600000, rows = [];
-  for (const c of ["BTC", ...ALT]) {
+  for (const c of dlCoins(mode)) {
+    if (c === "SPORTS") { const q = sports.state, last = q.finished && q.started && q.finished > q.started ? (q.finished - q.started) / 1000 : null, run = q.status === "running"; rows.push({ coin: c, label: "Sports results", running: run, queued: dlQ.includes(c), phase: q.phase || "", p: run && q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : null, count: q.count || 0, needs: !q.count ? "everything (first download)" : !q.finished || q.finished < dayStart ? "the latest games" : null, last, error: q.error || null, started: q.started || 0 }); continue; }
     const d = hist.deepInfoFor(c), k = hist.keep[c], sm = hist.samplesFor(c) || []; let newest = 0; for (const x of sm) if (x.close > newest) newest = x.close;
-    const running = d.status === "running" || (k && k.status === "running") || (c === "BTC" && hist.state.status === "running"), behind = newest ? Math.max(0, Math.floor((Date.now() / 1000 - newest) / 86400)) : null;
+    const run = d.status === "running" || (k && k.status === "running") || (c === "BTC" && hist.state.status === "running"), behind = newest ? Math.max(0, Math.floor((Date.now() / 1000 - newest) / 86400)) : null;
     const needs = !d.count ? "everything (first download)" : (d.days || 0) < 365 ? "the rest of the year" : !d.finished || d.finished < dayStart ? "today's new markets" : null;
-    rows.push({ coin: c, label: hist.COINS[c].label, running: !!running, phase: (k && k.phase) || d.phase || "", p: d.total ? Math.min(1, d.done / d.total) : null, count: d.count || 0, days: d.days || 0, newest: newest ? newest * 1000 : null, behind, needs, finished: d.finished || 0, error: (k && k.error) || d.error || null });
+    rows.push({ coin: c, label: hist.COINS[c].label, running: !!run, queued: dlQ.includes(c), phase: (k && k.phase) || d.phase || "", p: d.total && run ? Math.min(1, d.done / d.total) : null, count: d.count || 0, days: d.days || 0, newest: newest ? newest * 1000 : null, behind, needs, last: d.finished && d.started && d.finished > d.started ? (d.finished - d.started) / 1000 : null, started: d.started || 0, error: (k && k.error) || d.error || null });
   }
-  const q = sports.state; rows.push({ coin: "SPORTS", label: "Sports results", running: q.status === "running", phase: q.phase || "", p: q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : null, count: q.count || 0, needs: null, error: q.error || null });
-  return { ...dlStatus(), rows, at: Date.now() };
+  const full = rows.filter((x) => x.last && (x.days || 0) >= 365).map((x) => x.last), avg = full.length ? full.reduce((a, b) => a + b, 0) / full.length : 2400;
+  for (const x of rows) x.eta = x.running ? (x.p > 0.02 && x.started ? Math.round(((Date.now() - x.started) / 1000 / x.p) * (1 - x.p)) : null) : !x.needs ? 0 : x.coin === "SPORTS" ? Math.round(x.last || 900) : /everything/.test(x.needs) ? Math.round(avg) : /rest of the year/.test(x.needs) ? Math.max(120, Math.round(avg * (1 - (x.days || 0) / 365))) : Math.min(1800, 180 + (x.behind || 0) * 30);
+  return rows;
 };
-app.get("/api/admin/downloads/info", users.requireOwner, (_req, res) => res.json(dlInfo()));
-app.post("/api/admin/downloads/pause", users.requireOwner, (_req, res) => { hist.pauseDownloads(); res.json(dlInfo()); });
-app.post("/api/admin/downloads/start", users.requireOwner, (_req, res) => { hist.resumeDownloads(); hist.forceDeepCheck(); if (kickKeeper) kickKeeper(); syncHistoryAll(); res.json(dlInfo()); });
+const dlInfo = (mode) => { const rows = dlRows(mode); return { mode, paused: mode === "sports" ? sports.isPaused() : hist.downloadsPaused(mode === "comm" ? "comm" : "crypto"), rows, running: rows.filter((x) => x.running).map((x) => x.label), at: Date.now() }; };
+app.get("/api/admin/downloads/info", users.requireOwner, (req, res) => res.json(dlInfo(dlMode(req.query.mode))));
+app.post("/api/admin/downloads/pause", users.requireOwner, (req, res) => { const m = dlMode(req.body && req.body.mode); if (m === "sports") sports.pause(); else hist.pauseDownloads(m); res.json(dlInfo(m)); });
+app.post("/api/admin/downloads/stop", users.requireOwner, (req, res) => { const m = dlMode(req.body && req.body.mode), mine = new Set(dlCoins(m)); for (let i = dlQ.length - 1; i >= 0; i--) if (mine.has(dlQ[i])) dlQ.splice(i, 1); if (m === "sports") sports.cancel(); else hist.cancelDownloads(m); res.json(dlInfo(m)); });
+app.post("/api/admin/downloads/start", users.requireOwner, (req, res) => { // body: { mode, coin? }: one download, or (no coin) everything on this page that needs it
+  const m = dlMode(req.body && req.body.mode), coin = req.body && req.body.coin, list = dlCoins(m);
+  if (coin) { if (!list.includes(coin)) return res.status(400).json({ error: "That download is not part of this page." }); dlEnqueue(coin); }
+  else { if (m === "sports") sports.resume(); else hist.resumeDownloads(m); for (const x of dlRows(m)) if (x.needs && !x.running) dlEnqueue(x.coin); }
+  res.json(dlInfo(m));
+});
 app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
   const nc = stk.nextClose(), codes = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c));
   res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
@@ -1334,7 +1349,7 @@ async function syncHistoryAll() {
     for (const c of ["BTC", ...ALT]) {
       try {
         for (let i = 0; i < 720; i++) { const d = hist.deepInfoFor(c), k = hist.keep[c]; if (d.status !== "running" && !(k && k.status === "running") && !(c === "BTC" && hist.state.status === "running")) break; await sleep(5000); }
-        const d = hist.deepInfoFor(c); if (hist.downloadsPaused() || (d.count && (d.days || 0) >= 365 && d.finished && d.finished >= dayStart)) continue;
+        const d = hist.deepInfoFor(c); if (hist.downloadsPaused(hist.grp(c)) || (d.count && (d.days || 0) >= 365 && d.finished && d.finished >= dayStart)) continue;
         await (c === "BTC" ? hist.deepRun(365) : hist.deepRunFor(c, 365));
       } catch (e) { console.error("history sync", c, e.message || e); }
     }
@@ -1607,7 +1622,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   console.log("history from disk:", loaded);
   // Download the crypto history once, right after the app starts, and keep it in memory until the app closes. If a download is cut short
   // (for example Kalshi answers "too many requests"), try again until it completes.
-  const loadHistory = async () => { if (hist.downloadsPaused()) { setTimeout(loadHistory, 60000); return; } await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
+  const loadHistory = async () => { if (hist.downloadsPaused("crypto")) { setTimeout(loadHistory, 60000); return; } await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
   setTimeout(loadHistory, 3000);
   timingCheck();
   sports.load(); setTimeout(() => { sports.run(365).catch(() => {}); setInterval(() => { sports.run(365).catch(() => {}); }, 24 * 3600 * 1000); }, 120000);
@@ -1615,7 +1630,6 @@ if (process.argv[1]?.endsWith("server.js")) {
   // Ethereum and Solana get the same history as Bitcoin (60 days of every market + a year sampled), downloaded once and saved in DATA_DIR. After Bitcoin has loaded, one coin at a time
   // (to stay inside Kalshi's rate limit); then every hour the new markets are added, and once a day the new days of the year.
   const keeper = async () => { for (const c of ["BTC", ...ALT]) { try { await (c === "BTC" ? hist.keepBtc() : hist.keepCoin(c)); } catch (e) { console.error("keeper", c, e.message || e); } } };
-  kickKeeper = () => { keeper().catch(() => {}); };
   setInterval(() => { for (const c of lives.values()) c.tick().catch(() => {}); }, 15000);
   setTimeout(() => { streakTick().catch(() => {}); setInterval(() => streakTick().catch(() => {}), 30000); }, 20000); // keep the newest 15-minute results fresh (for streak bets) and send streak alerts
   setInterval(() => { for (const c of lives.values()) c.warm().catch(() => {}); }, 5000); // armed accounts: keep balance/open money fresh in memory and the Kalshi connection warm // finish "end session" requests once the open trade has settled

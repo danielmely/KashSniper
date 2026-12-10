@@ -264,6 +264,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 <button class="mi stkmi" onclick="closeMenu();openCombos()" data-oc="175,82,222"><span class="mie">🧩</span><span>Combos</span></button>
 <button class="mi dashd dashu" onclick="closeMenu();openCal()" data-oc="255,149,0"><span class="mie">📅</span><span>Calendar</span></button>
 <button class="mi" onclick="closeMenu();openCharts()" data-oc="52,199,89"><span class="mie">📊</span><span>Charts</span></button>
+<button class="mi adc" onclick="closeMenu();openDls()" data-oc="10,132,255"><span class="mie">⬇️</span><span>Downloads</span></button>
 <button class="mi" onclick="closeMenu();openReports()" data-oc="142,142,147"><span class="mie">📈</span><span>Reports</span></button>
 <button class="mi" onclick="closeMenu();openCalc()" data-oc="90,200,250"><span class="mie">♾️</span><span>Profit Calculator</span></button>
 <button class="mi" onclick="closeMenu();location.href='/sweep.html'" data-oc="34,150,80"><span class="mie">🧪</span><span>Strategies</span></button>
@@ -356,7 +357,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 <div class="small" id="calNote" style="margin:8px 2px 0"></div>
 </div></div>
 <div class="sheet" id="dlssheet"><div class="pane" role="dialog" aria-label="Downloads">
-<div class="hd"><button class="backb" onclick="closeDls()" aria-label="Back"><i>‹</i>Back</button><b>Downloads ⬇️</b></div>
+<div class="hd"><button class="backb" onclick="closeDls()" aria-label="Back"><i>‹</i>Back</button><b id="dlsTitle">Downloads ⬇️</b></div>
 <div id="dlsBody"><div class="small">Loading…</div></div>
 </div></div>
 <div class="sheet" id="rpsheet"><div class="pane" role="dialog" aria-label="Reports">
@@ -2099,20 +2100,23 @@ function cbDur(s){if(s<60)return 'under a minute';if(s<5400)return 'about '+Math
 function cbSavedCard(){const m=v=>v==null?'–':(v<0?'-$':'+$')+Math.abs(v).toFixed(0),pc=v=>v==null?'–':Math.round(v*100)+'%',L=CB.saved;
  return `<div class="card"><b>Saved combos</b>${CB.toast?`<div class="small" style="margin:6px 0;color:#34c759">${CB.toast}</div>`:''}<div class="small" style="margin:4px 0 8px">${L.length?'Tap Test to run one again on the latest history, or Tester to open it there.':'Tap ☆ Save on any result below to keep it here.'}</div>${L.map(x=>`<div style="border-top:1px solid var(--bd,#2a3340);padding:10px 0"><div style="font-weight:700;font-size:14px">${x.k.map(cbName).join(' + ')}</div><div class="small">${cbSLabel(x)}</div><div class="small">When saved: <span style="color:${x.pnl<0?'#ff453a':'#34c759'};font-weight:700">${m(x.pnl)}</span> · ${pc(x.win)} win · ${x.trades} bets${x.oos==null?'':x.oos>=0?' · held ✓':' · held ✗'}</div><div style="display:flex;gap:6px;margin-top:6px"><span class="chip" onclick="cbSavedTest('${x.id}')">Test</span><span class="chip" onclick="cbSavedOpen('${x.id}')">Tester</span><span class="chip" onclick="if(confirm('Remove this saved combo?'))cbSavedDel('${x.id}')">Remove</span></div></div>`).join('')}</div>`}
 
-// ---- Downloads (admin): what history still needs downloading for everyone, with start / pause / stop ----
-const DLS={j:null,busy:0,t:0};
-function openDls(){$('dlssheet').classList.add('on');document.body.style.overflow='hidden';dlsLoad()}
+// ---- Downloads (admin): what history still needs downloading, per market type (crypto, commodities or sports), with start / pause / stop ----
+const DLS={j:null,busy:0,t:0,m:'crypto'};
+function openDls(){DLS.m=MODE||'crypto';DLS.j=null;$('dlssheet').classList.add('on');document.body.style.overflow='hidden';dlsDraw();dlsLoad()}
 function closeDls(){$('dlssheet').classList.remove('on');document.body.style.overflow='';clearTimeout(DLS.t)}
-async function dlsLoad(){clearTimeout(DLS.t);try{const r=await fetch('/api/admin/downloads/info',{headers:authHdr()});if(r.ok){DLS.j=await r.json();dlsDraw()}}catch(e){}if($('dlssheet').classList.contains('on'))DLS.t=setTimeout(dlsLoad,4000)}
-async function dlsAct(a){if(DLS.busy)return;if(a==='cancel'&&!confirm('Stop every download now? Anything already downloaded is kept, and nothing new starts until you press Start.'))return;DLS.busy=1;dlsDraw();try{const r=await fetch('/api/admin/downloads/'+a,{method:'POST',headers:authHdr()});if(r.ok)DLS.j=await r.json()}catch(e){}DLS.busy=0;dlsDraw();setTimeout(dlsLoad,2500)}
+async function dlsLoad(){clearTimeout(DLS.t);try{const r=await fetch('/api/admin/downloads/info?mode='+DLS.m,{headers:authHdr()});if(r.ok){DLS.j=await r.json();dlsDraw()}}catch(e){}if($('dlssheet').classList.contains('on'))DLS.t=setTimeout(dlsLoad,4000)}
+async function dlsAct(a,coin){if(DLS.busy)return;if(a==='stop'&&!confirm('Stop every '+DLS_N[DLS.m]+' download now? Anything already downloaded is kept.'))return;DLS.busy=1;dlsDraw();try{const r=await fetch('/api/admin/downloads/'+a,{method:'POST',headers:{...authHdr(),'content-type':'application/json'},body:JSON.stringify({mode:DLS.m,coin:coin||undefined})});if(r.ok)DLS.j=await r.json()}catch(e){}DLS.busy=0;dlsDraw();setTimeout(dlsLoad,2000)}
+const DLS_N={crypto:'crypto',comm:'commodity',sports:'sports'};
 function dlsAgo(ms){if(!ms)return 'never';const d=Math.floor((Date.now()-ms)/86400000);return d<1?'today':d===1?'1 day ago':d+' days ago'}
-function dlsDraw(){const el=$('dlsBody'),j=DLS.j;if(!el||!j)return;const run=j.rows.filter(x=>x.running),need=j.rows.filter(x=>x.needs),dis=DLS.busy?'disabled':'';
- const state=j.paused?(run.length?'Paused. Finishing what is running, then nothing new starts.':'Paused. Nothing new downloads until you press Start.'):run.length?'Downloading now: '+run.map(x=>x.label).join(', ')+'.':need.length?'Waiting for the next automatic run (every hour).':'Everything is up to date.';
+function dlsEta(x){if(x.running)return x.eta==null?'estimating…':'about '+gdlFmt(x.eta)+' left';if(!x.needs)return '';return 'about '+gdlFmt(x.eta||60)}
+function dlsDraw(){const el=$('dlsBody'),j=DLS.j;if(!el)return;const t=$('dlsTitle');if(t)t.textContent='Downloads ⬇️ · '+({crypto:'Crypto',comm:'Commodities',sports:'Sports'})[DLS.m];if(!j){el.innerHTML='<div class="small">Loading…</div>';return}
+ const run=j.rows.filter(x=>x.running),need=j.rows.filter(x=>x.needs),dis=DLS.busy?'disabled':'';
+ const state=j.paused?(run.length?'Paused. Finishing what is running, then nothing new starts by itself.':'Paused. Nothing starts by itself until you press Start.'):run.length?'Downloading now: '+run.map(x=>esc(x.label)).join(', ')+'.':need.length?'Waiting for the next automatic run (every hour).':'Everything is up to date.';
  const btn=(a,l,on,c)=>`<button class="btn2" style="flex:1;min-width:90px;margin-top:0;${c||''}" onclick="dlsAct('${a}')" ${on&&!DLS.busy?'':'disabled'}>${l}</button>`;
- el.innerHTML=`<div class="card"><div class="small" style="margin-bottom:10px">${state}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${btn('start','▶ Start',j.paused||!run.length)}${btn('pause','⏸ Pause',!j.paused)}${btn('cancel','⏹ Stop',run.length||!j.paused,'color:var(--r)')}</div></div>
- <div class="card"><div class="q label" style="font-weight:650">Still to download (${need.length})</div>${need.length?need.map(x=>`<div class="trow" style="padding:8px 0"><span style="min-width:0"><b>${esc(x.label)}</b><div class="small">${esc(x.needs)}${x.behind?' · '+x.behind+' day'+(x.behind===1?'':'s')+' behind':''}</div></span><span class="small">${x.running?(x.p!=null?Math.round(x.p*100)+'%':'running'):'waiting'}</span></div>`).join(''):'<div class="small" style="margin-top:6px">Nothing. Every coin has today\'s data.</div>'}</div>
- <div class="card"><div class="q label" style="font-weight:650">Everything</div>${j.rows.map(x=>`<div class="trow" style="padding:8px 0"><span style="min-width:0"><b>${esc(x.label)}</b><div class="small">${x.count?x.count.toLocaleString()+' markets'+(x.days?' · '+x.days+' days':'')+(x.newest?' · newest '+dlsAgo(x.newest):''):'No data yet'}${x.error?' · <span style="color:var(--r)">'+esc(x.error)+'</span>':''}</div></span><span class="small" style="color:var(--${x.running?'g':x.needs?'r':'mut'})">${x.running?(x.phase?esc(x.phase):'downloading'):x.needs?'behind':'done'}</span></div>`).join('')}</div>`}
-
+ const tot=need.filter(x=>!x.running).reduce((a,x)=>a+(x.eta||0),0);
+ el.innerHTML=`<div class="card"><div class="small" style="margin-bottom:10px">${state}</div><div style="display:flex;gap:8px;flex-wrap:wrap">${btn('start','▶ Start all'+(need.length?' ('+gdlFmt(tot||60)+')':''),need.length>0||j.paused)}${btn('pause','⏸ Pause',!j.paused)}${btn('stop','⏹ Stop',run.length>0||j.rows.some(x=>x.queued))}</div></div>
+ <div class="card"><div class="q label" style="font-weight:650">Downloads</div>${j.rows.map(x=>{const st=x.running?(x.phase?esc(x.phase):'downloading'):x.queued?'queued':x.needs?'needs: '+esc(x.needs)+(x.behind?' · '+x.behind+' day'+(x.behind===1?'':'s')+' behind':''):'up to date',eta=dlsEta(x);
+  return `<div class="trow" style="padding:10px 0;gap:10px"><span style="min-width:0;flex:1"><b>${esc(x.label)}</b><div class="small">${x.count?x.count.toLocaleString()+' markets'+(x.days?' · '+x.days+' days':'')+(x.newest?' · newest '+dlsAgo(x.newest):''):'No data yet'}</div><div class="small" style="color:var(--${x.running?'g':x.needs?'r':'mut'})">${st}${eta&&!x.running?' · '+eta:''}${x.running&&x.p!=null?' · '+Math.round(x.p*100)+'% · '+eta:''}</div>${x.error?'<div class="small" style="color:var(--r)">'+esc(x.error)+'</div>':''}</span><button class="btn2" style="flex:none;width:auto;min-width:78px;margin-top:0;padding:0 14px" onclick="dlsAct('start','${x.coin}')" ${x.running||x.queued||DLS.busy?'disabled':''}>${x.needs?'Start':'Refresh'}</button></div>`}).join('')}</div>`}
 // ---- Admin: cancel all price-history downloads (and pause the automatic ones), or resume them ----
 const DL={s:null,busy:0};
 async function dlLoad(){try{const r=await fetch('/api/admin/downloads',{headers:authHdr()});if(r.ok){DL.s=await r.json();dlDraw()}}catch(e){}}
@@ -2121,7 +2125,7 @@ function dlDraw(){const el=$('adDl'),s=DL.s;if(!el||!s)return;const run=s.runnin
 
 // Dashboard pins: a small + / − on each side menu item adds or removes that card on the dashboard (saved on this device)
 (function(){const PK='kc_dash_pins',HK='kc_dash_hide',rd=k=>{try{const a=JSON.parse(localStorage.getItem(k)||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}},wr=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
- const NATIVE={'LIVE':'live','Calendar':'cal','Profit Calculator':'calc','Strategies':'strat'},SKIP=new Set(['Dash','How To: Set Up','Terms & Privacy']);let sig='';
+ const NATIVE={'LIVE':'live','Calendar':'cal','Profit Calculator':'calc','Strategies':'strat','Downloads':'dls'},SKIP=new Set(['Dash','How To: Set Up','Terms & Privacy']);let sig='';
  const items=()=>[...document.querySelectorAll('#drawer .drawer .mi')].map(el=>{const sp=el.querySelector('span:not(.mie):not(.dpin)'),label=sp?sp.textContent.trim():'';return{el,label}}).filter(x=>x.label&&!SKIP.has(x.label));
  const nativeCard=l=>{const id=NATIVE[l];if(!id)return null;const c=document.querySelector('#home .bigc[data-id="'+id+'"]');if(!c)return null;const adm=document.body.classList.contains('isadm');return(c.classList.contains('adc')&&!adm)||(c.classList.contains('nuc')&&adm)?null:c};
  const key=l=>'m_'+l.toLowerCase().replace(/[^a-z0-9]+/g,'');
@@ -2131,10 +2135,11 @@ function dlDraw(){const el=$('adDl'),s=DL.s;if(!el||!s)return;const run=s.runnin
   for(const {el,label} of its){const nat=nativeCard(label),id=nat?nat.dataset.id:key(label);let on;
    if(nat){const off=hide.includes(id);nat.classList.toggle('dhid',off);on=!off;el.classList.toggle('fromdash',off)}
    else{on=pins.includes(id);if(on){const b=document.createElement('button');b.className='bigc nc dc'+(el.classList.contains('stkmi')?' adc':'');b.dataset.id=id;b.dataset.dyn='1';b.style.setProperty('--c',el.dataset.oc||'142,142,147');b.setAttribute('onclick',(el.getAttribute('onclick')||'').replace(/^closeMenu\(\);?/,''));const i=document.createElement('span');i.className='bi';i.setAttribute('aria-hidden','true');i.textContent=el.querySelector('.mie').textContent;const t=document.createElement('b');t.className='bt';t.textContent=label;b.append(i,t);home.appendChild(b)}}
-   let pb=el.querySelector('.dpin');if(!pb){pb=document.createElement('span');pb.className='dpin';pb.setAttribute('role','button');pb.addEventListener('click',e=>{e.preventDefault();e.stopPropagation();toggle(label)});el.appendChild(pb)}
+   let pb=el.querySelector('.dpin');if(!pb){pb=document.createElement('span');pb.className='dpin';pb.setAttribute('role','button');el.appendChild(pb)}
    pb.classList.toggle('on',on);pb.textContent=on?'−':'+';pb.setAttribute('aria-label',(on?'Remove ':'Add ')+label+(on?' from':' to')+' the dashboard');pb.title=on?'Remove from dashboard':'Add to dashboard'}}
  function toggle(label){const nat=nativeCard(label),id=nat?nat.dataset.id:key(label),k=nat?HK:PK,a=rd(k),i=a.indexOf(id);if(i>=0)a.splice(i,1);else a.push(id);wr(k,a);try{hap('light')}catch(e){}refresh(true)}
  // the native-card test above ignores hidden-by-us cards, so a card the user removed can be added back
+ {const dr=document.getElementById('drawer');if(dr)dr.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest('.dpin');if(!b)return;e.preventDefault();e.stopPropagation();const sp=b.parentElement.querySelector('span:not(.mie):not(.dpin)');if(sp)toggle(sp.textContent.trim())},true)}
  window.dashPinsRefresh=refresh;setTimeout(()=>refresh(true),600);setInterval(()=>refresh(false),2000)})();
 </script>
 </body></html>
