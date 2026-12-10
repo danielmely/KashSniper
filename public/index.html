@@ -1144,7 +1144,7 @@ document.addEventListener('scroll',e=>{if(e.target&&e.target.closest&&e.target.c
 function tDraw(r){const cv=r.coverage,d=r.deep||{},run=d.status==='running';S.tDeepRun=run;
  const short=cv.spanDays<r.days*0.85,dt=d=>new Date(d).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'});
  let dl='';
- if(run)dl=`<div class="hint">Downloading price history now. This updates by itself when it finishes.</div>`;
+ if(run){if(ADM())dl=`<div class="hint">Downloading price history now. This updates by itself when it finishes.</div>`}
  else if(d.status==='error')dl=`<div class="hint" style="color:var(--r)">History download failed: ${esc(d.error||'')}. Use Refresh history above to try again.</div>`;
  else if(short)dl=`<div class="hint">Your saved history covers about ${Math.max(1,Math.round(cv.spanDays))} day${Math.round(cv.spanDays)<=1?'':'s'}, less than the ${r.days} you picked. Choose more days under Price history and tap Refresh.</div>`;
  if(r.warn)dl+=`<div class="hint" style="color:var(--r)">${esc(r.warn)}</div>`;
