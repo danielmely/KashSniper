@@ -1559,6 +1559,7 @@ app.get("/api/overview", (_req, res) => res.json({ total: hist.getSamples().leng
 app.get("/api/account", (_req, res) => res.json({ ...account, keySet: !!(process.env.KALSHI_KEY_ID && process.env.KALSHI_PRIVATE_KEY) }));
 app.get("/api/status", (_req, res) => res.json({ ...progress() }));
 app.get("/api/dl", (req, res) => { // everything that is downloading right now, for the bar at the top of the home page
+  { const u = users.optUid(req); if (!u || !users.isOwner(u)) return res.json({ items: [] }); } // only the admin sees download progress
   const items = [], st = hist.state, mode = String(req.query.mode || "crypto"), COMM_MODE = new Set([...COMM_ONLY, "GOLD", "SILVER"]);
   if (mode === "sports") { const q = sports.state; if (q.status === "running") items.push({ k: "sports", t: "Downloading the past year of sports results" + (q.phase ? " · " + q.phase : ""), p: q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : 0 }); return res.json({ items }); }
   if (mode !== "comm" && st.status === "running" && hist.getSamples().length < 150) items.push({ k: "learn", t: "Learning from past Kalshi markets", p: st.sampled ? Math.min(1, st.used / st.sampled) : 0 });
