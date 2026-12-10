@@ -498,7 +498,7 @@ function cashoutStudy2() {
   const out = [];
   for (const [key, pr] of Object.entries(botmod.PRESETS)) {
     const coin = pr.asset && hist.coinOk(pr.asset) ? pr.asset : "BTC", base = { ...pr.cfg, coin, days: 365, amount: 1000 }, rows = [];
-    for (const [name, o] of [["hold", {}], ["sell99", { tpAbs: 99 }], ["sell99 no slip", { tpAbs: 99, slip: 0 }], ["hold no slip", { slip: 0 }]]) {
+    for (const [name, o] of [["hold", {}], ["sell99", { tpAbs: 99 }], ["sell99 no slip", { tpAbs: 99, _slip: 0 }], ["hold no slip", { _slip: 0 }]]) {
       try { const r = backtest(samplesWith(coin), { ...base, ...o }); rows.push({ run: name, trades: r.trades, win: Math.round(r.winRate * 1000) / 10, ret: Math.round(r.ret * 1000) / 10, drop: Math.round((r.maxDrawdown || 0) * 1000) / 10 }); } catch (e) { rows.push({ run: name, err: String(e.message || e) }); }
     }
     out.push({ bot: key, rows });
