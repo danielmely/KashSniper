@@ -1001,6 +1001,21 @@ const dlStatus = () => { const run = []; for (const c of ["BTC", ...ALT]) { cons
 app.get("/api/admin/downloads", users.requireOwner, (_req, res) => res.json(dlStatus()));
 app.post("/api/admin/downloads/cancel", users.requireOwner, (_req, res) => { hist.cancelDownloads(); res.json(dlStatus()); });
 app.post("/api/admin/downloads/resume", users.requireOwner, (_req, res) => { hist.resumeDownloads(); res.json(dlStatus()); });
+let kickKeeper = null;
+const dlInfo = () => {
+  const D = 86400000, dayStart = Math.floor((Date.now() - 5 * 3600000) / D) * D + 5 * 3600000, rows = [];
+  for (const c of ["BTC", ...ALT]) {
+    const d = hist.deepInfoFor(c), k = hist.keep[c], sm = hist.samplesFor(c) || []; let newest = 0; for (const x of sm) if (x.close > newest) newest = x.close;
+    const running = d.status === "running" || (k && k.status === "running") || (c === "BTC" && hist.state.status === "running"), behind = newest ? Math.max(0, Math.floor((Date.now() / 1000 - newest) / 86400)) : null;
+    const needs = !d.count ? "everything (first download)" : (d.days || 0) < 365 ? "the rest of the year" : !d.finished || d.finished < dayStart ? "today's new markets" : null;
+    rows.push({ coin: c, label: hist.COINS[c].label, running: !!running, phase: (k && k.phase) || d.phase || "", p: d.total ? Math.min(1, d.done / d.total) : null, count: d.count || 0, days: d.days || 0, newest: newest ? newest * 1000 : null, behind, needs, finished: d.finished || 0, error: (k && k.error) || d.error || null });
+  }
+  const q = sports.state; rows.push({ coin: "SPORTS", label: "Sports results", running: q.status === "running", phase: q.phase || "", p: q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : null, count: q.count || 0, needs: null, error: q.error || null });
+  return { ...dlStatus(), rows, at: Date.now() };
+};
+app.get("/api/admin/downloads/info", users.requireOwner, (_req, res) => res.json(dlInfo()));
+app.post("/api/admin/downloads/pause", users.requireOwner, (_req, res) => { hist.pauseDownloads(); res.json(dlInfo()); });
+app.post("/api/admin/downloads/start", users.requireOwner, (_req, res) => { hist.resumeDownloads(); hist.forceDeepCheck(); if (kickKeeper) kickKeeper(); syncHistoryAll(); res.json(dlInfo()); });
 app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
   const nc = stk.nextClose(), codes = Object.keys(hist.COINS).filter((c) => !COMM_SIDE.has(c));
   res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
@@ -1600,6 +1615,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   // Ethereum and Solana get the same history as Bitcoin (60 days of every market + a year sampled), downloaded once and saved in DATA_DIR. After Bitcoin has loaded, one coin at a time
   // (to stay inside Kalshi's rate limit); then every hour the new markets are added, and once a day the new days of the year.
   const keeper = async () => { for (const c of ["BTC", ...ALT]) { try { await (c === "BTC" ? hist.keepBtc() : hist.keepCoin(c)); } catch (e) { console.error("keeper", c, e.message || e); } } };
+  kickKeeper = () => { keeper().catch(() => {}); };
   setInterval(() => { for (const c of lives.values()) c.tick().catch(() => {}); }, 15000);
   setTimeout(() => { streakTick().catch(() => {}); setInterval(() => streakTick().catch(() => {}), 30000); }, 20000); // keep the newest 15-minute results fresh (for streak bets) and send streak alerts
   setInterval(() => { for (const c of lives.values()) c.warm().catch(() => {}); }, 5000); // armed accounts: keep balance/open money fresh in memory and the Kalshi connection warm // finish "end session" requests once the open trade has settled

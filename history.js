@@ -142,6 +142,7 @@ let epoch = 0, paused = false;
 export const downloadsPaused = () => paused;
 export function cancelDownloads() { epoch++; paused = true; }
 export function resumeDownloads() { paused = false; }
+export function pauseDownloads() { paused = true; } // lets what is running finish its pass, but starts nothing new until resumed
 async function listSettled(series, fromSec, phase = () => {}) {
   const ep = epoch, out = new Map();
   const take = (m, live) => {
