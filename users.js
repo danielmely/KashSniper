@@ -195,4 +195,6 @@ export const optUid = (req) => authFromToken(tokenFromReq(req)) || null; // sign
 export const reqIsOwner = (req) => { const uid = optUid(req); return !!uid && isOwner(uid); };
 
 export const uidByEmail = (e) => { const x = norm(e); const u = x ? Object.values(load().users).find((v) => v.email === x) : null; return u ? u.id : null; };
-export const shareName = (uid) => { const u = load().users[uid]; return u ? (u.nick || u.chatName || "Another user") : "Another user"; };
+export const shareName = (uid) => { const u = load().users[uid]; return u ? (u.chatName || u.nick || "Another user") : "Another user"; };
+export const uidByName = (n) => { const x = String(n || "").trim().toLowerCase().replace(/^@/, ""); const u = x ? Object.values(load().users).find((v) => String(v.chatName || "").toLowerCase() === x) : null; return u ? u.id : null; };
+export const usernameOf = (uid) => (load().users[uid] || {}).chatName || "";

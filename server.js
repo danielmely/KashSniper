@@ -1503,14 +1503,17 @@ const shareSent = new Map();
 app.post("/api/saved/share", mySaved, (req, res) => {
   const m = saved.find((x) => x.id === (req.body && req.body.id) && savedOwned(x, req.uid)); if (!m) return res.status(404).json({ error: "That saved bot was not found." });
   const now = Date.now(), L = (shareSent.get(req.uid) || []).filter((t) => now - t < 3600000); if (L.length >= 20) return res.status(429).json({ error: "You have shared a lot of bots in the last hour. Try again later." });
-  const to = users.uidByEmail(req.body && req.body.email), okMsg = { ok: true, message: "Sent, if that email has an account." }; // same answer whether or not the account exists, so emails cannot be looked up
+  if (!users.usernameOf(req.uid)) return res.status(400).json({ error: "Pick a username first." });
+  const who = String((req.body && (req.body.to || req.body.email)) || "").trim().replace(/^@/, ""), to = who.includes("@") ? users.uidByEmail(who) : users.uidByName(who), okMsg = { ok: true, message: "Sent to @" + (to ? users.usernameOf(to) || who : who) + "." };
+  if (!to) return res.status(404).json({ error: "No one has that username." });
+  if (to === req.uid) return res.status(400).json({ error: "That is your own username." });
   L.push(now); shareSent.set(req.uid, L);
-  if (!to || to === req.uid) return res.json(okMsg);
   const box = shares[to] || (shares[to] = []);
   if (box.length >= 20 || box.some((x) => x.from === req.uid && x.src === m.id)) return res.json(okMsg);
   box.push({ id: "h" + now.toString(36) + Math.random().toString(36).slice(2, 5), from: req.uid, by: users.shareName(req.uid), src: m.id, name: m.name, tester: JSON.parse(JSON.stringify(m.tester || {})), test: m.test || null, t: now }); saveShares();
   res.json(okMsg);
 });
+app.get("/api/me/username", mySaved, (req, res) => res.json({ name: users.usernameOf(req.uid) }));
 app.get("/api/saved/inbox", mySaved, (req, res) => res.json({ items: (shares[req.uid] || []).map((x) => ({ id: x.id, by: x.by, name: x.name, t: x.t, test: x.test })) }));
 app.post("/api/saved/inbox/accept", mySaved, (req, res) => {
   const box = shares[req.uid] || [], i = box.findIndex((x) => x.id === (req.body && req.body.id)); if (i < 0) return res.status(404).json({ error: "That shared bot is no longer there." });
