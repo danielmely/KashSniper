@@ -536,7 +536,7 @@ const btCache = new Map(); // identical settings on identical history give the i
 app.get("/api/backtest", (req, res) => {
   let o = {}; try { o = JSON.parse(String(req.query.p || "{}")) || {}; } catch {}
   { const u = users.optUid(req); if (!u || !users.isOwner(u)) o.kinds = (Array.isArray(o.kinds) ? o.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin)); } // admin-only kinds stay out of everyone else's tester
-  { const u = users.optUid(req); if (!u || !users.isOwner(u)) delete o.combo; } // combos are admin only
+  { const u = users.optUid(req); if (!u || !users.isOwner(u)) delete o.combo; if (!u || !users.isOwner(u)) delete o.flip; } // combos and the flip guard are admin only
   const coin = coinFor(o.coin, users.optUid(req)), samples = samplesWith(coin), d = hist.deepInfoFor(coin), key = coin + JSON.stringify(o) + "|" + samples.length + "|" + d.finished + "|" + Math.floor(Date.now() / 60000);
   let r = btCache.get(key);
   if (!r) { const sc = o.news === "all" ? "all" : o.news === "us" ? "us" : null, dm = new Map(); r = backtest(samples, { ...o, skipDay: sc ? (t) => { const d = cal.todayET(t * 1000); if (!dm.has(d)) dm.set(d, cal.highEvents(d, sc).length > 0); return dm.get(d); } : null }); btCache.set(key, r); if (btCache.size > 60) btCache.delete(btCache.keys().next().value); }
@@ -1382,7 +1382,7 @@ const testSummary = (t) => { try { const r = backtest(samplesWith(hist.coinOk(t.
 const mySaved = (req, res, next) => { const uid = users.optUid(req); if (!uid) return res.status(401).json({ error: "Sign in needed." }); req.uid = uid; next(); };
 app.post("/api/saved", mySaved, (req, res) => {
   if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
-  const t = (req.body && req.body.tester) || {}; if (!users.isOwner(req.uid)) delete t.combo; if (!users.isOwner(req.uid)) t.kinds = (Array.isArray(t.kinds) ? t.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin));
+  const t = (req.body && req.body.tester) || {}; if (!users.isOwner(req.uid)) { delete t.combo; delete t.flip; } if (!users.isOwner(req.uid)) t.kinds = (Array.isArray(t.kinds) ? t.kinds : []).filter((k) => !(KINDS[k] && KINDS[k].admin));
   const cfg = botmod.cleanCfg(t, {});
   if (!cfg.kinds.length) return res.status(400).json({ error: "Pick at least one kind of bet first." });
   const m = { id: "s" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), name: cleanName(req.body.name) || "My bot", tester: { ...t, coin: coinFor(t.coin, req.uid), days: Math.round(Number(t.days)) || 30, amount: Number(t.amount) || 100 }, created: Date.now(), uid: req.uid };

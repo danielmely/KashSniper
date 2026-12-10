@@ -97,13 +97,14 @@ function pickCombo(s, k, o) {
   return side ? { side, ...(tp ? { tp } : {}), ...(rsi ? { rsi } : {}) } : null;
 }
 // One bet: returns { cost (cents per contract incl. fee), pnl (cents per contract), win } or null. tp = sell once it has gained this many cents; sl = sell once it has lost this many.
-function settle(s, k, side, tp, sl, slip, tpAbs, rsx) {
+function settle(s, k, side, tp, sl, slip, tpAbs, rsx, flip) {
   const sp = sideP(s.p[k], side), c = sp + slip; if (c >= 99) return null;
   if (tpAbs) tp = tpAbs - c > 0 ? tpAbs - c : 0; // sell when the price reaches this many cents
   const cost = c + feeC(c), won = side === "yes" ? s.won : !s.won;
   if ((tp && c + tp > 99) ) tp = 0;
-  if (tp || sl || rsx) for (let j = k - 1; j >= 1; j--) {
+  if (tp || sl || rsx || flip) for (let j = k - 1; j >= 1; j--) {
     if (s.p[j] === MISSING) continue; const sj = sideP(s.p[j], side);
+    if (flip && j === 1) { const ex = sj - slip, v = volFromB(s.b, 1), cx = v ? ctxOf(s.b[1], s.tg, v, 1) : null; if (cx && ex - feeC(ex) >= cost + 1 && (side === "yes" ? cx.d < flip : cx.d > -flip)) return { cost, pnl: ex - feeC(ex) - cost, win: true }; } // flip guard (admin): in the last minute, if the index is back near the target and the bet is up at least 1c after fees, sell
     if (sl && sj <= c - sl) { const ex = Math.max(0, sj - slip); return { cost, pnl: ex - feeC(ex) - cost, win: false }; }
     if (rsx) { const r = rsiAt(s.b, j, rsx.p, 1); if (r !== null && (side === "yes" ? r < rsx.x : r > 100 - rsx.x)) { const ex = Math.max(0, sj - slip); return { cost, pnl: ex - feeC(ex) - cost, win: ex - feeC(ex) > cost }; } } // the index turned back against the bet
     if (tp && sj >= c + tp) { const ex = sj - slip; return { cost, pnl: ex - feeC(ex) - cost, win: true }; }
@@ -148,6 +149,7 @@ export function normalize(o = {}) {
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),
     qty: Math.round(clamp(o.qty, 0, 1000, 0)),
     tpAbs: o.tpAbs === null || o.tpAbs === undefined || o.tpAbs === "" || !Number(o.tpAbs) ? 0 : clamp(o.tpAbs, 50, 99, 0),
+    flip: o.flip ? clamp(o.flip, 0.1, 3, 0.5) : 0,
     sizing: o.sizing === "martingale" || o.sizing === "kelly" ? o.sizing : "", mgMult: clamp(o.mgMult, 1.1, 5, 2), mgMax: Math.round(clamp(o.mgMax, 1, 10, 4)), kFrac: clamp(o.kFrac, 0.05, 1, 0.25),
   };
 }
@@ -173,7 +175,7 @@ export function backtest(samples, opts = {}) {
       let placed = null, ctx = null;
       for (const k of minutes) {
         const pk = kd === "combo" ? pickCombo(s, k, oo) : pick(kd, s, k, oo); if (!pk) continue;
-        const tp = o.tp === null ? (pk.tp || 0) : o.tp, r = settle(s, k, pk.side, tp, o.sl, o.slip, o.tpAbs, pk.rsi); if (!r) continue;
+        const tp = o.tp === null ? (pk.tp || 0) : o.tp, r = settle(s, k, pk.side, tp, o.sl, o.slip, o.tpAbs, pk.rsi, o.flip); if (!r) continue;
         placed = r; ctx = { k, side: pk.side, tp, rsi: pk.rsi }; break;
       }
       if (!placed) continue;
@@ -186,7 +188,7 @@ export function backtest(samples, opts = {}) {
       }
       stake = Math.min(stake, o.maxBet); const n = o.qty > 0 ? Math.min(o.qty, Math.floor(Math.min(bal, o.maxBet) / unit)) : Math.floor(stake / unit); // qty = a fixed number of contracts
       if (n < 1) continue; // stake smaller than one contract
-      if (o.slUsd > 0 && ctx) { const slc = Math.max(1, Math.round(o.slUsd * 100 / n)), r2 = settle(s, ctx.k, ctx.side, ctx.tp, o.sl > 0 ? Math.min(o.sl, slc) : slc, o.slip, o.tpAbs, ctx.rsi); if (r2) r = r2; } // dollar stop: sell once this bet has lost this many dollars in total
+      if (o.slUsd > 0 && ctx) { const slc = Math.max(1, Math.round(o.slUsd * 100 / n)), r2 = settle(s, ctx.k, ctx.side, ctx.tp, o.sl > 0 ? Math.min(o.sl, slc) : slc, o.slip, o.tpAbs, ctx.rsi, o.flip); if (r2) r = r2; } // dollar stop: sell once this bet has lost this many dollars in total
       const pnl = n * r.pnl / 100, used = n * unit;
       bal += pnl; trades++; staked += used; if (r.win) { wins++; winPnl += pnl; }
       st.n++; if (r.win) { st.w++; st.streak = 0; } else st.streak++;

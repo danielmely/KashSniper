@@ -169,3 +169,12 @@ test("the live bot ignores trades made outside the app: open money, the kill swi
   await live.kill(); assert.deepEqual(posted.map((b) => b.ticker), ["KXBTC15M-OWN"], "the kill switch closes only the app's own position");
   assert.deepEqual(deleted, ["/portfolio/events/orders/a"], "and cancels only the app's own resting order");
 });
+
+test("flip guard: admin-only exit sells for +1c in the last minute when the price is back near target", async () => {
+  const { backtest } = await import("../backtest.js");
+  const mk = (i) => { const b = Array.from({ length: 31 }, (_, k) => 100 + 0.05 * Math.sin(k * 1.7)); b[1] = 100.01; const p = new Array(31).fill(255); for (let k = 1; k <= 14; k++) p[k] = k === 1 ? 92 : 75; return { b, p, tg: 100, won: false, close: 1.7e9 + i * 900 }; };
+  const samples = Array.from({ length: 300 }, (_, i) => mk(i));
+  const base = { kinds: ["favorite"], minutes: [4], days: 9999, now: (1.7e9 + 300 * 900 + 10) * 1000, sizeMode: "fixed", fixed: 10 };
+  const off = backtest(samples, base), on = backtest(samples, { ...base, flip: 1 });
+  assert.ok(on.pnl > off.pnl, "selling at a profit beats holding a bet that loses");
+});

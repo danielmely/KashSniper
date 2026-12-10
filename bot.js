@@ -38,7 +38,7 @@ export function cleanCfg(o = {}, base = PRESETS.trend15.cfg) {
   const kp = {}; for (const k of new Set([...Object.keys(base.kp || {}), ...Object.keys(o.kp || {})])) kp[k] = { ...(base.kp || {})[k], ...(o.kp || {})[k] };
   const n = normalize({ ...base, ...o, kp, minutes: o.minutes ?? base.minutes });
   const st = { on: false, z: 1.8, pct: 5, ...(base.stack || {}), ...(o.stack || {}) }, c = (v, lo, hi, d) => { v = Number(v); return Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : d; };
-  return { combo: n.combo, kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, slUsd: n.slUsd, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, qty: n.qty, tpAbs: n.tpAbs, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac };
+  return { combo: n.combo, kinds: n.kinds, minutes: n.minutes, kp: n.kp, sides: n.sides, pct: n.pct, sizeMode: n.sizeMode, fixed: n.fixed, maxBet: n.maxBet, tp: n.tp, sl: n.sl, slUsd: n.slUsd, stack: { on: !!st.on, z: c(st.z, 0.1, 10, 1.8), pct: c(st.pct, 1, 100, 5) }, hrFrom: n.hrFrom, hrTo: n.hrTo, ddStop: n.ddStop, qty: n.qty, tpAbs: n.tpAbs, sizing: n.sizing, mgMult: n.mgMult, mgMax: n.mgMax, kFrac: n.kFrac, flip: n.flip };
 }
 export function newState(start = 100, key = "trend15") {
   return { v: 1, mode: "preset", preset: key, cfg: cleanCfg({}, PRESETS[key].cfg), enabled: false, runDays: null, run: null, startBalance: start, cash: start, realized: 0, lots: [], trades: [], plans: {}, log: [], dailyLossPct: 10, day: { key: "", startEquity: start, pnl: 0, halted: false }, seq: 0 };
@@ -149,6 +149,15 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
       note(now, `Sold ${n} ${lot.side.toUpperCase()} at ${bid}¢ (${hitTp ? "target hit" : hitSl ? "stop loss" : "RSI turned against it"}).`);
       if (lot.soldCnt >= lot.contracts) closeLot(lot, now, hitTp ? "target hit" : hitSl ? "stop loss" : "RSI exit", null, 0);
     }
+    // 2b. flip guard (admin): in the last 5 seconds, if the index is back near the target and the bet is up at least 1c after fees, sell it
+    if (left <= 5 && left > 1) for (const lot of [...S.lots]) {
+      if (lot.ticker !== mkt.ticker || !lot.flip || !(mkt.spot > 0 && mkt.target > 0 && mkt.vol > 0)) continue;
+      const bid = lot.side === "yes" ? 100 - mkt.noAsk : 100 - mkt.yesAsk, left0 = lot.contracts - lot.soldCnt;
+      if (left0 < 1 || bid < 1 || bid - feeC(bid) < lot.entry + feeC(lot.entry) + 1) continue;
+      const c = ctxOf(mkt.spot, mkt.target, mkt.vol, 1); if (!c || !(lot.side === "yes" ? c.d < lot.flip : c.d > -lot.flip)) continue;
+      const money = (left0 * bid) / 100 - (left0 * feeC(bid)) / 100; lot.soldCnt += left0; lot.proceeds += money; S.cash += money; lot.tp = null;
+      note(now, `Sold ${left0} ${lot.side.toUpperCase()} at ${bid}¢ (flip guard).`); closeLot(lot, now, "flip guard", null, 0);
+    }
     // 3. entries
     if (!S.enabled) return;
     if (!inHours(S.cfg.hrFrom, S.cfg.hrTo, now)) return; // outside the chosen trading hours: open bets still settle
@@ -252,7 +261,7 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
       const pk = p.pk, kind = p.kind, key = p.key, m = p.m;
       const tpx = C.tp === null ? pk.tp || 0 : C.tp, tp = C.tpAbs > ask + 1 ? C.tpAbs : tpx && ask + tpx <= 99 ? ask + tpx : null, slc = C.slUsd > 0 ? Math.max(1, Math.round(C.slUsd * 100 / contracts)) : 0, slx = C.sl > 0 && slc > 0 ? Math.min(C.sl, slc) : C.sl > 0 ? C.sl : slc, sl = slx > 0 && ask - slx >= 1 ? ask - slx : 0;
       S.cash -= cost;
-      S.lots.push({ id: ++S.seq, ticker: p.ticker, close: p.close, side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, rsiX: pk.rsi ? pk.rsi.x : 0, rsiP: pk.rsi ? pk.rsi.p : 0, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
+      S.lots.push({ id: ++S.seq, ticker: p.ticker, close: p.close, side, kind, tier: key, minute: m, part: 1, contracts, entry: ask, fee, tp, sl, flip: adminOk() ? (C.flip || 0) : 0, rsiX: pk.rsi ? pk.rsi.x : 0, rsiP: pk.rsi ? pk.rsi.p : 0, half: false, soldCnt: 0, proceeds: 0, expected: null, openedAt: now });
       note(now, `Bought ${contracts} ${side.toUpperCase()} at ${ask}¢${ask !== p.seen ? ` (saw ${p.seen}¢)` : ""} (${p.label}, ${m} min left).`);
     }
   }
