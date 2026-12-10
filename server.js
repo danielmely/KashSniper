@@ -1023,23 +1023,23 @@ app.post("/api/admin/downloads/cancel", users.requireOwner, (_req, res) => { his
 app.post("/api/admin/downloads/resume", users.requireOwner, (_req, res) => { hist.resumeDownloads(); res.json(dlStatus()); });
 // Admin Downloads page: one market type at a time ("crypto", "comm" or "sports"). Each page lists and controls only its own downloads.
 const dlMode = (m) => (m === "comm" || m === "sports" ? m : "crypto");
-const dlCoins = (mode) => (mode === "sports" ? ["SPORTS"] : ["BTC", ...ALT].filter((c) => hist.COINS[c] && hist.grp(c) === (mode === "comm" ? "comm" : "crypto")));
+const dlCoins = (mode) => (mode === "sports" ? sports.SPORTS.map((x) => "SPORTS:" + x) : ["BTC", ...ALT].filter((c) => hist.COINS[c] && hist.grp(c) === (mode === "comm" ? "comm" : "crypto")));
 const dlQ = []; let dlBusy = false; // started downloads run one at a time, to stay inside Kalshi's rate limit
-const dlJob = (c) => (c === "SPORTS" ? sports.run(365, 2500, true) : c === "BTC" ? hist.keepBtc(true) : hist.keepCoin(c, true));
+const dlJob = (c) => (c.startsWith("SPORTS:") ? sports.run(365, 2500, true, c.slice(7)) : c === "BTC" ? hist.keepBtc(true) : hist.keepCoin(c, true));
 const anyDl = () => ["BTC", ...ALT].some((c) => { const d = hist.deepInfoFor(c), k = hist.keep[c]; return d.status === "running" || (k && k.status === "running") || (c === "BTC" && hist.state.status === "running"); }) || sports.state.status === "running";
 async function dlPump() { if (dlBusy) return; dlBusy = true; try { while (dlQ.length) { for (let i = 0; i < 360 && anyDl(); i++) await new Promise((r) => setTimeout(r, 5000)); if (!dlQ.length) break; const c = dlQ.shift(); try { await dlJob(c); } catch (e) { console.error("download", c, e.message || e); } } } finally { dlBusy = false; } }
-const dlEnqueue = (c) => { if (c !== "SPORTS") hist.forceDeepFor(c); if (!dlQ.includes(c)) dlQ.push(c); dlPump(); };
+const dlEnqueue = (c) => { if (!c.startsWith("SPORTS:")) hist.forceDeepFor(c); if (!dlQ.includes(c)) dlQ.push(c); dlPump(); };
 const dlRows = (mode) => {
   const D = 86400000, dayStart = Math.floor((Date.now() - 5 * 3600000) / D) * D + 5 * 3600000, rows = [];
   for (const c of dlCoins(mode)) {
-    if (c === "SPORTS") { const q = sports.state, last = q.finished && q.started && q.finished > q.started ? (q.finished - q.started) / 1000 : null, run = q.status === "running"; rows.push({ coin: c, label: "Sports results", running: run, queued: dlQ.includes(c), phase: q.phase || "", p: run && q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : null, count: q.count || 0, needs: !q.count ? "everything (first download)" : !q.finished || q.finished < dayStart ? "the latest games" : null, last, error: q.error || null, started: q.started || 0 }); continue; }
+    if (c.startsWith("SPORTS:")) { const sp = c.slice(7), q = sports.state, inf = sports.sportInfo(sp), run = q.status === "running" && (q.cur === sp || (!q.cur && false)); rows.push({ coin: c, label: sp, running: run, queued: dlQ.includes(c), phase: run ? q.phase || "" : "", p: run && q.total ? Math.min(1, (q.done + (q.sub || 0)) / q.total) : null, count: inf.count, newest: inf.newest, needs: !inf.count ? "everything (first download)" : !inf.finished || inf.finished < dayStart ? "the latest games" : null, last: inf.took, started: run ? q.started : 0, leagues: inf.leagues, error: run ? q.error || null : null }); continue; }
     const d = hist.deepInfoFor(c), k = hist.keep[c], sm = hist.samplesFor(c) || []; let newest = 0; for (const x of sm) if (x.close > newest) newest = x.close;
     const run = d.status === "running" || (k && k.status === "running") || (c === "BTC" && hist.state.status === "running"), behind = newest ? Math.max(0, Math.floor((Date.now() / 1000 - newest) / 86400)) : null;
     const total = sm.length, needs = !total ? "everything (first download)" : (d.days || 0) < 365 ? "the rest of the year" : !d.finished || d.finished < dayStart ? "today's new markets" : null;
     rows.push({ coin: c, label: hist.COINS[c].label, running: !!run, queued: dlQ.includes(c), phase: (k && k.phase) || d.phase || "", p: d.total && run ? Math.min(1, d.done / d.total) : null, count: total, days: d.days || 0, newest: newest ? newest * 1000 : null, behind, needs, last: d.finished && d.started && d.finished > d.started ? (d.finished - d.started) / 1000 : null, started: d.started || 0, error: (k && k.error) || d.error || null });
   }
   const full = rows.filter((x) => x.last && (x.days || 0) >= 365).map((x) => x.last), avg = full.length ? full.reduce((a, b) => a + b, 0) / full.length : 2400;
-  for (const x of rows) x.eta = x.running ? (x.p > 0.02 && x.started ? Math.round(((Date.now() - x.started) / 1000 / x.p) * (1 - x.p)) : null) : !x.needs ? 0 : x.coin === "SPORTS" ? Math.round(x.last || 900) : /everything/.test(x.needs) ? Math.round(avg) : /rest of the year/.test(x.needs) ? Math.max(120, Math.round(avg * (1 - (x.days || 0) / 365))) : Math.min(1800, 180 + (x.behind || 0) * 30);
+  for (const x of rows) x.eta = x.running ? (x.p > 0.02 && x.started ? Math.round(((Date.now() - x.started) / 1000 / x.p) * (1 - x.p)) : null) : !x.needs ? 0 : x.coin.startsWith("SPORTS:") ? Math.round(x.last || (x.leagues || 3) * 120) : /everything/.test(x.needs) ? Math.round(avg) : /rest of the year/.test(x.needs) ? Math.max(120, Math.round(avg * (1 - (x.days || 0) / 365))) : Math.min(1800, 180 + (x.behind || 0) * 30);
   return rows;
 };
 const dlInfo = (mode) => { const rows = dlRows(mode); return { mode, paused: mode === "sports" ? sports.isPaused() : hist.downloadsPaused(mode === "comm" ? "comm" : "crypto"), rows, running: rows.filter((x) => x.running).map((x) => x.label), at: Date.now() }; };

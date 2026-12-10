@@ -41,8 +41,13 @@ export async function live() {
 // ---- a year of settled results ----
 let rows = []; // { s: series, e: event, w: team, c: close (sec), r: 1 won / 0 lost, p: price (cents) a day before, v: volume }
 export const state = { status: "idle", sub: 0, done: 0, total: LEAGUES.length, phase: "", started: 0, finished: 0, error: null, count: 0 };
-export function load() { try { const j = JSON.parse(fs.readFileSync(FILE, "utf8")); if (Array.isArray(j.rows)) { rows = j.rows; state.count = rows.length; state.finished = j.at || 0; if (rows.length) state.status = "done"; } } catch {} return rows.length; }
-function save() { try { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify({ v: 1, at: state.finished || Date.now(), rows })); } catch {} }
+// Each sport (Football, Basketball, ...) can be downloaded on its own; `by` remembers when each last finished and how long it took.
+let by = {};
+export const SPORTS = [...new Set(LEAGUES.map((x) => x[2]))];
+export const sportOf = (series) => (L[series] || {}).sport || null;
+export const sportInfo = (sp) => { const rs = rows.filter((r) => sportOf(r.s) === sp); let newest = 0; for (const r of rs) if (r.c > newest) newest = r.c; return { count: rs.length, newest: newest ? newest * 1000 : null, finished: (by[sp] || {}).at || 0, took: (by[sp] || {}).took || null, leagues: LEAGUES.filter((x) => x[2] === sp).length }; };
+export function load() { try { const j = JSON.parse(fs.readFileSync(FILE, "utf8")); if (Array.isArray(j.rows)) { rows = j.rows; state.count = rows.length; state.finished = j.at || 0; by = j.by || {}; if (rows.length) state.status = "done"; } } catch {} return rows.length; }
+function save() { try { fs.mkdirSync(path.dirname(FILE), { recursive: true }); fs.writeFileSync(FILE, JSON.stringify({ v: 1, at: state.finished || Date.now(), rows, by })); } catch {} }
 // One row per game: the first-listed outcome, with its price an hour before the game started (a price someone could really have traded at).
 const toCand = (series, m, live) => {
   const r = m.result === "yes" ? 1 : m.result === "no" ? 0 : null; if (r === null) return null;
@@ -61,14 +66,16 @@ export const isPaused = () => pausedS;
 export function cancel() { epochS++; pausedS = true; }
 export function pause() { pausedS = true; }
 export function resume() { pausedS = false; }
-export async function run(days = 365, maxPerLeague = 2500, force = false) {
+export async function run(days = 365, maxPerLeague = 2500, force = false, only = null) {
   if (state.status === "running" || (pausedS && !force)) return false;
   const ep = epochS; if (force) pausedS = false;
-  Object.assign(state, { status: "running", done: 0, phase: "Starting", started: Date.now(), error: null });
+  const todo = LEAGUES.filter((x) => !only || x[2] === only), t0 = Date.now(), tSport = {};
+  Object.assign(state, { status: "running", done: 0, total: todo.length, cur: only, phase: "Starting", started: t0, error: null });
   const from = Math.floor(Date.now() / 1000 - days * 86400), have = new Map(rows.map((x) => [x.e, x]));
   try {
-    for (const [series, name] of LEAGUES) {
-      if (ep !== epochS) { state.status = "idle"; state.phase = ""; rows = [...have.values()].filter((x) => x.c >= from).sort((a, b) => a.c - b.c); state.count = rows.length; save(); return true; } // stopped by the admin: keep what was read
+    for (const [series, name, sp] of todo) {
+      state.cur = sp; if (!tSport[sp]) tSport[sp] = Date.now();
+      if (ep !== epochS) { state.status = "idle"; state.phase = ""; state.cur = null; rows = [...have.values()].filter((x) => x.c >= from).sort((a, b) => a.c - b.c); state.count = rows.length; save(); return true; } // stopped by the admin: keep what was read
       state.phase = "Listing " + name + " games";
       const cands = new Map();
       for (const [ep, q, live] of [["/markets", { status: "settled", min_close_ts: String(from) }, true], ["/historical/markets", {}, false]]) {
@@ -85,10 +92,10 @@ export async function run(days = 365, maxPerLeague = 2500, force = false) {
       state.phase = "Reading " + name + " prices (" + list.length + " games)"; state.sub = 0;
       let i = 0; const worker = async () => { while (i < list.length && ep === epochS) { const x = list[i++]; state.sub = i / list.length; const p = await pregame(x); if (p != null) have.set(x.e, { s: x.s, e: x.e, w: x.w, c: x.c, r: x.r, p, v: x.v }); await sleep(60); } };
       await Promise.all([worker(), worker(), worker(), worker()]);
-      state.done++; state.sub = 0; rows = [...have.values()]; state.count = rows.length; if (state.done % 4 === 0) save();
+      state.done++; state.sub = 0; rows = [...have.values()]; state.count = rows.length; { const nx = todo[state.done]; if (!nx || nx[2] !== sp) by[sp] = { at: Date.now(), took: Math.round((Date.now() - tSport[sp]) / 1000) }; } if (state.done % 4 === 0) save();
     }
-    rows = [...have.values()].filter((x) => x.c >= from).sort((a, b) => a.c - b.c); state.count = rows.length; state.status = "done"; state.finished = Date.now(); state.phase = ""; save();
-  } catch (e) { state.status = "error"; state.error = String(e.message || e).slice(0, 160); }
+    rows = [...have.values()].filter((x) => x.c >= from).sort((a, b) => a.c - b.c); state.count = rows.length; state.status = "done"; state.finished = Date.now(); state.phase = ""; state.cur = null; save();
+  } catch (e) { state.cur = null; state.status = "error"; state.error = String(e.message || e).slice(0, 160); }
   return true;
 }
 // How often the pre-game price was right, by price band: the first thing to look at when hunting for an edge.
