@@ -891,7 +891,7 @@ app.get("/api/live/compare", users.requireUser, wrap(async (req, res) => { // wh
   const real = { orders: orders.length, filled: orders.filter((o) => num(o.filled) > 0).length, spent: orders.reduce((a, o) => a + num(o.cost), 0) / 100 };
   res.json({ day: td, amt, bots: out, paper: tot, real });
 }));
-app.get("/api/live/bybot", users.requireUser, wrap(async (req, res) => {
+const bybotH = async (req, res) => {
   if (!users.hasKalshiKey(req.uid)) return res.json({ bots: {} });
   let rows = []; try { rows = await liveFor(req.uid).settled(); } catch {}
   const tk = botsByTicker(req.uid), live = liveFor(req.uid).state, num = (x) => { const n = Number(x); return Number.isFinite(n) ? n : 0; }, out = {};
@@ -912,7 +912,8 @@ app.get("/api/live/bybot", users.requireUser, wrap(async (req, res) => {
   } catch {}
   for (const b of Object.keys(out)) { out[b].n = Math.round(out[b].n); out[b].wins = Math.round(out[b].wins); out[b].pnl = Math.round(out[b].pnl * 100) / 100; }
   res.json({ bots: out });
-}));
+};
+app.get("/api/live/bybot", users.requireUser, wrap(bybotH));
 app.get("/api/live", users.requireUser, wrap(async (req, res) => res.json({ ...(await liveFor(req.uid).view()), bots: liveBots(req.uid), keysEnabled: users.keysEnabled(), sub: { ...users.subInfo(req.uid), appToken: users.appToken(req.uid), price: "$4.99", period: "month", stripe: stripe.enabled() } })));
 const newsView = (uid) => { const c = users.getNewsBlock(uid); return { ...c, owner: users.isOwner(uid), paid: users.isSubscribed(uid), today: cal.todayET(), reason: cal.newsReason({ on: true, scope: c.scope }), blockedNow: !!(c.on && cal.newsReason(c)) }; };
 app.get("/api/me/newsblock", users.requireUser, (req, res) => res.json(newsView(req.uid)));
@@ -1936,3 +1937,18 @@ function realityCheck11() {
   return out;
 }
 { const t = setTimeout(() => { try { for (const r of realityCheck11()) console.log("REALITY " + JSON.stringify(r)); console.log("REALITY-DONE"); } catch (e) { console.log("REALITY failed " + e.message); } }, 70000); if (t.unref) t.unref(); }
+
+// Daily snapshot of each followed bot's real-money results (running totals), so win rate can be checked once a bot has about 100 real bets.
+async function botDayLog() {
+  const own = users.allUserIds().find((u) => users.isOwner(u)); if (!own) return;
+  const S = loadLive(path.join(LIVE_DIR(), own + ".json")); let by = {};
+  await bybotH({ uid: own }, { json: (o) => { by = o.bots || {}; } });
+  const day = new Date().toISOString().slice(0, 10), rows = [];
+  for (const id of S.botIds || []) {
+    const x = by[id]; if (!x) continue; const sv = saved.find((m) => m.id === id), pr = botmod.PRESETS[id], name = pr ? pr.label : sv ? sv.name : id;
+    const r = { day, bot: name, bets: x.n || 0, wins: x.wins || 0, winPct: x.n ? Math.round(x.wins / x.n * 1000) / 10 : null, pnl: x.pnl || 0, orders: x.orders || 0, missed: x.missed || 0, entry: x.entry ?? null };
+    rows.push(r); console.log("BOTDAY " + JSON.stringify(r) + (r.bets >= 100 ? " REACHED-100" : ""));
+  }
+  try { fs.appendFileSync(path.join(process.env.DATA_DIR || "./data", "bot-day-log.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n"); } catch {}
+}
+{ const t = setTimeout(() => { botDayLog().catch((e) => console.log("BOTDAY failed " + e.message)); const iv = setInterval(() => botDayLog().catch(() => {}), 24 * 3600 * 1000); if (iv.unref) iv.unref(); }, 150000); if (t.unref) t.unref(); }
