@@ -1977,3 +1977,30 @@ function longshot12() {
   return out;
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "longshot-v12.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const r of longshot12()) console.log("LONGSHOT " + JSON.stringify(r)); console.log("LONGSHOT-DONE"); fs.writeFileSync(flag, "1"); } catch (e) { console.log("LONGSHOT failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
+
+// Long-shot signal sweep: every signal kind restricted to cheap entries (5-40¢ on the side it buys), plus the cheap+momentum kind, on all six coins.
+// A rule only counts if it makes money over the year, the last 180 days AND the older half (182 days ending 182 days ago). Logged as LS-SWEEP rows.
+async function longshotSweep13() {
+  const t0 = Date.now(), DAY = 86400000, coins = ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"], mins = [2, 3, 4, 5, 6, 8, 10, 12], cands = [];
+  const sig = Object.keys(KINDS).filter((k) => !["learner", "flip", "combo", "longshot", "favorite", "cheap", "dip", "panic", "trend", "gap"].includes(k) && !(KINDS[k] && KINDS[k].admin) && DEF[k]);
+  const bands = [[5, 20], [10, 35], [5, 40]];
+  for (const coin of coins) {
+    for (const k of sig) for (const [lo, hi] of bands) for (const m of mins) cands.push({ name: `${k} ${lo}-${hi}¢ ${m}m`, coin, cfg: { kinds: [k], minutes: [m], kp: { [k]: { ...DEF[k], lo, hi } }, sides: "both" } });
+    for (const hi of [25, 40]) for (const mom of [1, 2, 3]) for (const near of [1.5, 3]) for (const m of mins) cands.push({ name: `cheap+mom hi${hi} mom${mom} near${near} ${m}m`, coin, cfg: { kinds: ["cheap"], minutes: [m], kp: { cheap: { ...DEF.cheap, hi, mom, near } }, sides: "both" } });
+  }
+  const run = (smp, x, days, endAgo) => { const b = backtest(smp, { ...x.cfg, coin: x.coin, days, now: Date.now() - (endAgo || 0) * DAY, amount: 10000, sizeMode: "fixed", fixed: 5, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0 }); return { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), entry: b.avgEntry == null ? null : Math.round(b.avgEntry * 10) / 10 }; };
+  const cache = {}, rows = []; let done = 0, pos365 = 0, capped = false;
+  for (const x of cands) {
+    if (Date.now() - t0 > 12 * 60000) { capped = true; break; }
+    try {
+      const smp = cache[x.coin] || (cache[x.coin] = samplesWith(x.coin)), a = run(smp, x, 365);
+      if (a.n >= 60 && a.usd > 0) { pos365++; const b = run(smp, x, 180), o = run(smp, x, 182, 182); if (b.usd > 0 && o.usd > 0 && b.n >= 25 && o.n >= 25) rows.push({ name: x.name, coin: x.coin, d365: a, d180: b, older: o, worst: Math.min(b.usd, o.usd) }); }
+    } catch {}
+    done++; if (done % 3 === 0) await new Promise((r) => setImmediate(r));
+  }
+  rows.sort((p, q) => q.worst - p.worst);
+  console.log("LS-SWEEP " + JSON.stringify({ tested: done, of: cands.length, capped, secs: Math.round((Date.now() - t0) / 1000), positiveYear: pos365, positiveBothHalves: rows.length }));
+  for (const r of rows.slice(0, 25)) console.log("LS-SWEEP-ROW " + JSON.stringify(r));
+  console.log("LS-SWEEP-DONE");
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "ls-sweep-v13.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} longshotSweep13().catch((e) => console.log("LS-SWEEP failed " + e.message)); }, 100000); if (t.unref) t.unref(); }
