@@ -526,6 +526,28 @@ function cashoutStudy3() {
   return { out, better, worse };
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "cashout-study-v3.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; const r = cashoutStudy3(); for (const b of r.out) console.log("CASHOUT-STUDY3 " + JSON.stringify(b)); console.log("CASHOUT-STUDY3-SUMMARY " + JSON.stringify({ bots: r.out.length, sell99Better: r.better, holdBetterOrEqual: r.worse })); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("CASHOUT-STUDY3 failed " + e.message); } }, 240000); if (t.unref) t.unref(); }
+
+function stopStudy4() {
+  const seen = new Set(), list = [];
+  const add = (name, cfg, coin) => { if (!cfg || !(cfg.kinds || []).length || cfg.kinds.includes("learner") || (cfg.combo && cfg.combo.on)) return; const c = hist.coinOk(coin) ? coin : "BTC", key = JSON.stringify([c, cfg.kinds, cfg.minutes, cfg.kp, cfg.sides, cfg.sizeMode, cfg.fixed, cfg.pct, cfg.maxBet, cfg.stack, cfg.sl, cfg.tp]); if (seen.has(key) || list.length >= 250) return; seen.add(key); list.push({ name, cfg, coin: c }); };
+  for (const [k, pr] of Object.entries(botmod.PRESETS)) add("preset " + pr.label, pr.cfg, pr.asset || "BTC");
+  for (const m of saved) add("saved " + m.name, m.tester, (m.tester || {}).coin);
+  for (const [id, b] of Object.entries(bots)) if (!botmod.PRESETS[id] && !ppMeta[id] && !saved.some((m) => m.id === id)) add("custom " + id.slice(0, 8), b.state.cfg, assetFor(id));
+  const V = [["P10", { profitUsd: 10 }], ["P25", { profitUsd: 25 }], ["P50", { profitUsd: 50 }], ["P100", { profitUsd: 100 }], ["L10", { lossUsd: 10 }], ["L25", { lossUsd: 25 }], ["L50", { lossUsd: 50 }], ["L100", { lossUsd: 100 }], ["P50L25", { profitUsd: 50, lossUsd: 25 }], ["P25L25", { profitUsd: 25, lossUsd: 25 }], ["P100L50", { profitUsd: 100, lossUsd: 50 }]];
+  const out = [], agg = Object.fromEntries(V.map(([k]) => [k, { n: 0, better: 0, dRet: 0, dDd: 0, ddBetter: 0 }]));
+  const f = (r) => ({ n: r.trades, ret: Math.round(r.ret * 1000) / 10, dd: Math.round((r.maxDrawdown || 0) * 1000) / 10, win: Math.round(r.winRate * 1000) / 10 });
+  for (const x of list) {
+    try {
+      const base = { ...x.cfg, coin: x.coin, days: 365, amount: 1000, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0 }, smp = samplesWith(x.coin), h = backtest(smp, base); if (!h.trades) continue;
+      const a = f(h), row = { bot: x.name, coin: x.coin, base: a, v: {} };
+      for (const [k, o] of V) { const r = f(backtest(smp, { ...base, ...o })); row.v[k] = { n: r.n, ret: r.ret, dd: r.dd }; const g = agg[k]; g.n++; g.dRet += r.ret - a.ret; g.dDd += r.dd - a.dd; if (r.ret > a.ret) g.better++; if (r.dd < a.dd) g.ddBetter++; }
+      out.push(row);
+    } catch (e) { out.push({ bot: x.name, err: String(e.message || e).slice(0, 80) }); }
+  }
+  const sum = Object.fromEntries(Object.entries(agg).map(([k, g]) => [k, { bots: g.n, retBetter: g.better, avgRetChangePts: g.n ? Math.round((g.dRet / g.n) * 10) / 10 : 0, ddBetter: g.ddBetter, avgDrawdownChangePts: g.n ? Math.round((g.dDd / g.n) * 10) / 10 : 0 }]));
+  return { out, sum };
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "stop-study-v4.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; const r = stopStudy4(); for (const b of r.out) console.log("STOP-STUDY4 " + JSON.stringify(b)); console.log("STOP-STUDY4-SUMMARY " + JSON.stringify(r.sum)); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("STOP-STUDY4 failed " + e.message); } }, 200000); if (t.unref) t.unref(); }
 app.post("/api/admin/paper/reset", users.requireOwner, (req, res) => res.json({ ok: true, reset: resetAllPaper() }));
 (() => { // one-time, on the first start after this update: the paper bots now use realistic fills, so their old profit and loss no longer compares
   const flag = path.join(process.env.DATA_DIR || "./data", "paper-realistic-reset-v1.done");
