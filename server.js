@@ -1952,3 +1952,28 @@ async function botDayLog() {
   try { fs.appendFileSync(path.join(process.env.DATA_DIR || "./data", "bot-day-log.jsonl"), rows.map((r) => JSON.stringify(r)).join("\n") + "\n"); } catch {}
 }
 { const t = setTimeout(() => { botDayLog().catch((e) => console.log("BOTDAY failed " + e.message)); const iv = setInterval(() => botDayLog().catch(() => {}), 24 * 3600 * 1000); if (iv.unref) iv.unref(); }, 150000); if (t.unref) t.unref(); }
+
+// Long-shot study: do cheap contracts (2-30¢) win more often than their price says? Win rate vs price, after the fee and 1¢ slippage, by minutes left,
+// by coin, and for the older vs newer half of history. Logged once as LONGSHOT rows.
+function longshot12() {
+  const BK = [[2, 5], [5, 10], [10, 15], [15, 20], [20, 30]], KS = [2, 4, 7, 10, 13], coins = ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"], slip = 1, out = [];
+  const mk = () => BK.map(() => ({ n: 0, w: 0, pnl: 0, cost: 0 })), add = (a, bi, win, c) => { const x = a[bi]; x.n++; if (win) x.w++; x.pnl += (win ? 100 : 0) - (c + strat.feeC(c)); x.cost += c; };
+  const fin = (a) => a.map((x, i) => ({ px: BK[i].join("-"), n: x.n, win: x.n ? Math.round((x.w / x.n) * 1000) / 10 : null, avgCost: x.n ? Math.round((x.cost / x.n) * 10) / 10 : null, evC: x.n ? Math.round((x.pnl / x.n) * 100) / 100 : null }));
+  const all = {}, byCoin = {}, half = {};
+  for (const coin of coins) {
+    let smp = []; try { smp = samplesWith(coin) || []; } catch {} if (!smp.length) continue;
+    const ts = smp.map((s) => s.close).sort((a, b) => a - b), mid = ts[Math.floor(ts.length / 2)];
+    for (const s of smp) for (const k of KS) {
+      const y = s.p[k]; if (y === hist.MISSING || y == null || y <= 0 || y >= 100) continue;
+      for (const side of ["yes", "no"]) {
+        const sp = side === "yes" ? y : 100 - y, c = sp + slip, bi = BK.findIndex(([lo, hi]) => sp >= lo && sp < hi); if (bi < 0) continue;
+        const win = side === "yes" ? s.won : !s.won;
+        add((all[k] ||= mk()), bi, win, c); if (k === 10) { add((byCoin[coin] ||= mk()), bi, win, c); } add((half[(s.close < mid ? "old" : "new") + k] ||= mk()), bi, win, c);
+      }
+    }
+  }
+  for (const k of KS) out.push({ k, all: fin(all[k] || mk()), old: fin(half["old" + k] || mk()), new: fin(half["new" + k] || mk()) });
+  for (const c of Object.keys(byCoin)) out.push({ coin: c, k10: fin(byCoin[c]) });
+  return out;
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "longshot-v12.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const r of longshot12()) console.log("LONGSHOT " + JSON.stringify(r)); console.log("LONGSHOT-DONE"); fs.writeFileSync(flag, "1"); } catch (e) { console.log("LONGSHOT failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
