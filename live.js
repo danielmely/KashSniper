@@ -179,7 +179,7 @@ export function createLive({ api, ping = null, tell = () => {}, getKeySet, botTi
           if (fa == null) { held = 0; snap.balance += count0 * limit; snap.open -= count0 * limit; if (snap.shard != null) snap.shard += count0 * limit; S.slipSkips = (S.slipSkips || 0) + 1; return { skipped: "no offers right now" }; }
           if (fa > limit) { snap.balance += count0 * limit; snap.open -= count0 * limit; if (snap.shard != null) snap.shard += count0 * limit; held = 0; S.slipSkips = (S.slipSkips || 0) + 1; ev(`Skipped ${e.ticker}: price already ${fa}¢ (saw ${Math.round(e.ask)}¢, allowance ${slip}¢).`); return { skipped: "price moved" }; }
           if (Number.isFinite(fs) && fs >= 1 && fs < count0) { const back = (count0 - Math.floor(fs)) * limit; count = Math.floor(fs); snap.balance += back; snap.open -= back; if (snap.shard != null) snap.shard += back; held = count * limit; S.depthTrims = (S.depthTrims || 0) + 1; }
-        } catch {}
+        } catch { if (Math.round(e.ask) === 50) { snap.balance += count0 * limit; snap.open -= count0 * limit; if (snap.shard != null) snap.shard += count0 * limit; held = 0; S.slipSkips = (S.slipSkips || 0) + 1; return { skipped: "no offers right now" }; } } // a flat 50¢ is the feed's stand-in for an empty book: if the check could not confirm real offers, do not send the order
       }
       // Kalshi retired POST /portfolio/orders (HTTP 410). V2 quotes everything on the YES leg: buying YES = a "bid" at the YES price; buying NO at n cents = an "ask" (sell YES) at 100-n cents.
       const yesPrice = e.side === "yes" ? limit : 100 - limit;
