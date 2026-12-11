@@ -170,23 +170,6 @@ test("the live bot ignores trades made outside the app: open money, the kill swi
   assert.deepEqual(deleted, ["/portfolio/events/orders/a"], "and cancels only the app's own resting order");
 });
 
-test("wait for a better price: owner buys 1c lower when the offer dips, others buy at the seen price", async () => {
-  const { createLive, loadLive } = await import("../live.js");
-  const run = async (owner, dip) => {
-    const posted = []; let gets = 0;
-    const api = {
-      get: async (p) => (p.startsWith("/portfolio/balance") ? { balance: 100000 } : p.startsWith("/portfolio/positions") ? { market_positions: [] } : p.startsWith("/markets/") ? (gets++, { market: { yes_ask_dollars: gets > 1 && dip ? "0.90" : "0.91", yes_ask_size_fp: "100" } }) : {}),
-      post: async (p, b) => { posted.push(b); return { order_id: "o1", fill_count: b.count, remaining_count: "0", average_fill_price: b.price }; }, del: async () => ({}),
-    };
-    const st = { ...loadLive(path.join(process.env.DATA_DIR, "no-such-live.json")), armed: true, botIds: ["b1"], botId: "b1", perBetCap: 5, restOn: true, restSec: 5, day: { key: "x", equity0: 0 } };
-    const live = createLive({ api, getKeySet: () => true, owner: () => owner, state: st, persist: () => {} });
-    await live.onEntry("b1", { ticker: "KXBTC15M-T", side: "yes", ask: 91, tier: 1, close: Date.now() + 120000 });
-    return posted;
-  };
-  const a = await run(true, true); assert.equal(a.length, 1); assert.equal(a[0].price, "0.90", "owner: bought at the lower price after the dip");
-  const b = await run(false, true); assert.equal(b[0].price, "0.93", "non-owner: the setting is ignored");
-});
-
 test("flip guard: admin-only exit sells for +1c in the last minute when the price is back near target", async () => {
   const { backtest } = await import("../backtest.js");
   const mk = (i) => { const b = Array.from({ length: 31 }, (_, k) => 100 + 0.05 * Math.sin(k * 1.7)); b[1] = 100.01; const p = new Array(31).fill(255); for (let k = 1; k <= 14; k++) p[k] = k === 1 ? 92 : 75; return { b, p, tg: 100, won: false, close: 1.7e9 + i * 900 }; };
