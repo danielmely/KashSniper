@@ -145,7 +145,7 @@ export function normalize(o = {}) {
     maxBet: clamp(o.maxBet, 1, 1e6, MAX_BET), slip: o._slip === 0 ? 0 : SLIP,
     combo: (() => { const ck = [...new Set((Array.isArray((o.combo || {}).kinds) ? o.combo.kinds : []).filter((k) => KINDS[k] && k !== "combo"))].slice(0, 4); return { on: !!(o.combo && o.combo.on) && ck.length >= 2, kinds: ck }; })(), // combo: bet only when every chosen kind picks the same side
     stack: { on: !!(o.stack && o.stack.on), z: clamp((o.stack || {}).z, 0.1, 10, 1.8), pct: clamp((o.stack || {}).pct, 1, 100, 5) },
-    tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), slUsd: clamp(o.slUsd, 0, 100, 0), dayStop: clamp(o.dayStop, 0, 100, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
+    tp: o.tp === null || o.tp === undefined || o.tp === "" ? null : clamp(o.tp, 0, 60, 0), sl: clamp(o.sl, 0, 90, 0), slUsd: clamp(o.slUsd, 0, 100, 0), dayStop: clamp(o.dayStop, 0, 100, 0), lossUsd: clamp(o.lossUsd, 0, 1e7, 0), profitUsd: clamp(o.profitUsd, 0, 1e7, 0), ddStop: clamp(o.ddStop, 0, 100, 0),
     hrFrom: hr(o.hrFrom), hrTo: hr(o.hrTo),
     qty: Math.round(clamp(o.qty, 0, 1000, 0)),
     tpAbs: o.tpAbs === null || o.tpAbs === undefined || o.tpAbs === "" || !Number(o.tpAbs) ? 0 : clamp(o.tpAbs, 50, 99, 0),
@@ -199,6 +199,8 @@ export function backtest(samples, opts = {}) {
       if (bal > dayPeak) dayPeak = bal;
       if (o.ddStop && dayPeak - bal >= dayPeak * o.ddStop / 100) { halted = true; haltDays++; break; }
       if (o.dayStop && bal - dayStart <= -dayStart * o.dayStop / 100) { halted = true; haltDays++; break; }
+      if (o.lossUsd && bal - dayStart <= -o.lossUsd) { halted = true; haltDays++; break; }
+      if (o.profitUsd && bal - dayStart >= o.profitUsd) { halted = true; haltDays++; break; }
     }
   }
   const step = Math.max(1, Math.ceil(curve.length / 160)), cv = curve.filter((_, i) => i % step === 0 || i === curve.length - 1);

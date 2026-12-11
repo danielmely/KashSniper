@@ -186,3 +186,13 @@ test("replacing a saved bot's settings changes what it bets on and keeps its his
   b.setStrategy({ cfg: botmod.cleanCfg({ kinds: ["favorite"], minutes: [3], sl: 10 }, {}) });
   assert.deepEqual(b.state.cfg.kinds, ["favorite"]); assert.deepEqual(b.state.cfg.minutes, [3]); assert.equal(b.state.cfg.sl, 10); assert.equal(b.state.realized, 5);
 });
+
+test("daily profit stop and stop loss (dollars) halt a backtest day", async () => {
+  const { backtest } = await import("../backtest.js");
+  const mk = (i) => { const b = Array.from({ length: 31 }, () => 100); const p = new Array(31).fill(255); for (let k = 1; k <= 14; k++) p[k] = 80; return { cat: "BTC", close: 1.7e9 + i * 900, b: Float32Array.from(b), p: Uint8Array.from(p), tg: 100, won: true }; };
+  const samples = Array.from({ length: 40 }, (_, i) => mk(i));
+  const base = { kinds: ["favorite"], minutes: [4], days: 9999, now: (1.7e9 + 40 * 900 + 10) * 1000, sizeMode: "fixed", fixed: 10 };
+  const free = backtest(samples, base), capped = backtest(samples, { ...base, profitUsd: 3 });
+  assert.ok(capped.trades < free.trades, "the profit goal stops the day early");
+  assert.equal(backtest(samples, { ...base, profitUsd: 0 }).trades, free.trades);
+});
