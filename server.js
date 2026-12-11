@@ -1813,3 +1813,23 @@ function liveEst7() {
   return out;
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "live-est-v7.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const o of liveEst7()) { console.log("LIVE-EST7-SET " + JSON.stringify(o.set)); for (const r of o.rows) console.log("LIVE-EST7 " + JSON.stringify(r)); } console.log("LIVE-EST7-DONE"); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("LIVE-EST7 failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
+
+function bestTen8() {
+  const seen = new Set(), list = [];
+  const add = (name, cfg, coin) => { if (!cfg || !(cfg.kinds || []).length || cfg.kinds.includes("learner")) return; const c = hist.coinOk(coin) ? coin : "BTC", key = JSON.stringify([c, cfg.kinds, cfg.minutes, cfg.kp, cfg.sides, cfg.sizeMode, cfg.fixed, cfg.pct, cfg.maxBet, cfg.stack, cfg.sl, cfg.tp, cfg.combo]); if (seen.has(key) || list.length >= 300) return; seen.add(key); list.push({ name, cfg, coin: c }); };
+  for (const [k, pr] of Object.entries(botmod.PRESETS)) add(pr.label, pr.cfg, pr.asset || assetFor(k));
+  for (const m of saved) add("saved " + m.name, m.tester, (m.tester || {}).coin);
+  const out = [];
+  for (const x of list) {
+    try {
+      const smp = samplesWith(x.coin), r = { bot: x.name, coin: x.coin };
+      for (const d of [365, 180, 90, 30]) {
+        const b = backtest(smp, { ...x.cfg, coin: x.coin, days: d, amount: 10000, sizeMode: "fixed", fixed: 5, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0 });
+        r["d" + d] = { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), ddUsd: Math.round((b.maxDrawdown || 0) * 10000) };
+      }
+      if (r.d365.n >= 30) out.push(r);
+    } catch {}
+  }
+  return out;
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "best-ten-v8.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const r of bestTen8()) console.log("BEST10 " + JSON.stringify(r)); console.log("BEST10-DONE"); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("BEST10 failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
