@@ -1784,3 +1784,32 @@ if (process.argv[1]?.endsWith("server.js")) {
   const midnightKeeper = () => { const D = 86400000, n = Date.now(), nxt = Math.ceil((n - 5 * 3600000) / D) * D + 5 * 3600000 + 60000; setTimeout(() => { try { hist.forceDeepCheck(); } catch {} keeper(); midnightKeeper(); }, Math.max(60000, nxt - n)); };
   midnightKeeper();
 }
+
+function liveEst7() {
+  const dir = LIVE_DIR(), out = [];
+  let files = []; try { files = fs.readdirSync(dir).filter((f) => f.endsWith(".json")); } catch {}
+  for (const f of files) {
+    const uid = f.slice(0, -5); if (!users.isOwner(uid)) continue;
+    const S = loadLive(path.join(dir, f)); if (!(S.botIds || []).length) continue;
+    const skipC = new Set(S.skipCoins || []), skipH = new Set(S.skipHours || []), per = Math.max(1, S.perBetCap || 2);
+    const set = { perBet: per, dailyStop: S.dailyLossLimit || 0, profitStop: S.profitOn ? S.profitGoal || 0 : 0, skipCoins: [...skipC], skipHours: [...skipH], armed: !!S.armed, bots: S.botIds.length };
+    const rows = [];
+    for (const id of S.botIds) {
+      try {
+        const sv = saved.find((m) => m.id === id), pr = botmod.PRESETS[id], cfg = pr ? pr.cfg : sv ? sv.tester : (bots[id] || { state: {} }).state.cfg, coin = assetFor(id), name = pr ? pr.label : sv ? sv.name : id.slice(0, 8);
+        if (!cfg || !(cfg.kinds || []).length) { rows.push({ bot: name, err: "no rules" }); continue; }
+        if (skipC.has(coin)) { rows.push({ bot: name, coin, skipped: "coin skipped in live settings" }); continue; }
+        if (cfg.kinds.includes("learner")) { rows.push({ bot: name, coin, err: "learner not tested" }); continue; }
+        const smp = samplesWith(coin), r = { bot: name, coin };
+        for (const d of [365, 90, 30]) {
+          const o = { ...cfg, coin, days: d, amount: 10000, sizeMode: "fixed", fixed: per, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: set.dailyStop, profitUsd: set.profitStop, skipDay: skipH.size ? (c) => skipH.has(hourET(c * 1000)) : undefined };
+          const b = backtest(smp, o); r["d" + d] = { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), dd: Math.round((b.maxDrawdown || 0) * 1000) / 10 };
+        }
+        rows.push(r);
+      } catch (e) { rows.push({ bot: id, err: String(e.message || e).slice(0, 80) }); }
+    }
+    out.push({ uid: uid.slice(0, 6), set, rows });
+  }
+  return out;
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "live-est-v7.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const o of liveEst7()) { console.log("LIVE-EST7-SET " + JSON.stringify(o.set)); for (const r of o.rows) console.log("LIVE-EST7 " + JSON.stringify(r)); } console.log("LIVE-EST7-DONE"); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("LIVE-EST7 failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
