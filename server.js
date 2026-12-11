@@ -1919,3 +1919,20 @@ function missReport10() {
 }
 { const t = setTimeout(() => { try { console.log("MISS-REPORT " + JSON.stringify(missReport10())); } catch (e) { console.log("MISS-REPORT failed " + e.message); } }, 60000); if (t.unref) t.unref(); }
 { const t = setTimeout(() => { try { const ids = ["smxgv7cs76l1", "smxgzh517egs", "smxgvj0dipem", "smxgv0qx1l12"]; console.log("BOT-NAMES " + JSON.stringify(ids.map((id) => { const m = saved.find((x) => x.id === id); return m ? { id, name: m.name, owner: users.isOwner(m.uid) ? "owner" : m.uid ? "other user" : "legacy owner", coin: (m.tester || {}).coin, kinds: (m.tester || {}).kinds, minutes: (m.tester || {}).minutes, created: new Date(m.created).toISOString() } : { id, missing: true }; }))); } catch (e) { console.log("BOT-NAMES failed " + e.message); } }, 45000); if (t.unref) t.unref(); }
+
+function realityCheck11() {
+  const own = users.allUserIds().find((u) => users.isOwner(u)), S = loadLive(path.join(LIVE_DIR(), own + ".json")), since = Date.now() - 72 * 3600000, fee = (c) => strat.feeC(c), out = [], rows = [];
+  try { for (const ln of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (!ln) continue; try { const r = JSON.parse(ln); if (r.uid === own && r.t >= since && r.bot) rows.push(r); } catch {} } } catch {}
+  for (const id of S.botIds || []) {
+    try {
+      const sv = saved.find((m) => m.id === id), pr = botmod.PRESETS[id], cfg = pr ? pr.cfg : sv ? sv.tester : null, coin = assetFor(id), name = pr ? pr.label : sv ? sv.name : id; if (!cfg || cfg.kinds.includes("learner")) continue;
+      const smp = samplesWith(coin), base = { ...cfg, coin, amount: 10000, sizeMode: "fixed", fixed: 5, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0 };
+      const b = backtest(smp, { ...base, days: 365 }), b3 = backtest(smp, { ...base, days: 3 }), win = (b.winRate || 0) * 100, ae = b.avgEntry;
+      const mine = rows.filter((r) => r.bot === id), priced = mine.filter((r) => r.saw >= 60), fills = mine.filter((r) => Number(r.filled) > 0 && r.cost > 0), ct = fills.reduce((a, r) => a + r.filled, 0), paid = ct ? fills.reduce((a, r) => a + r.cost, 0) / ct : null, allIn = paid == null ? null : paid + fee(Math.round(paid));
+      const edgeBt = ae == null ? null : Math.round((win - ae) * 10) / 10, edgeLive = allIn == null ? null : Math.round((win - allIn) * 10) / 10;
+      out.push({ bot: name, coin, bt: { trades365: b.trades, perDay: Math.round((b.trades / 365) * 100) / 100, win: Math.round(win * 10) / 10, avgEntryAllIn: ae == null ? null : Math.round(ae * 10) / 10, edgeCents: edgeBt, last3dTrades: b3.trades }, live72h: { orders: mine.length, pricedOrders60plus: priced.length, fills: fills.length, contracts: ct, avgPaid: paid == null ? null : Math.round(paid * 10) / 10, avgPaidAllIn: allIn == null ? null : Math.round(allIn * 10) / 10, fillRateAll: mine.length ? Math.round((fills.length / mine.length) * 100) : null, fillRatePriced: priced.length ? Math.round((priced.filter((r) => Number(r.filled) > 0).length / priced.length) * 100) : null }, edgeAtLivePrices: edgeLive });
+    } catch (e) { out.push({ bot: id, err: String(e.message || e).slice(0, 80) }); }
+  }
+  return out;
+}
+{ const t = setTimeout(() => { try { for (const r of realityCheck11()) console.log("REALITY " + JSON.stringify(r)); console.log("REALITY-DONE"); } catch (e) { console.log("REALITY failed " + e.message); } }, 70000); if (t.unref) t.unref(); }
