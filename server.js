@@ -1593,12 +1593,13 @@ app.post("/api/saved/share", mySaved, (req, res) => {
   console.log("SHARE " + JSON.stringify({ from: users.usernameOf(req.uid), to: users.usernameOf(to), bot: m.name, pending: box.length }));
   const dup = box.findIndex((x) => x.from === req.uid && x.src === m.id);
   if (dup >= 0) box.splice(dup, 1); // sending the same bot again replaces the one still waiting, so it shows up as new
-  if (box.length >= 20) return res.status(409).json({ error: "Their inbox is full. Ask them to answer the ones waiting." });
+  if (box.filter((x) => !x.declined).length >= 20) return res.status(409).json({ error: "Their inbox is full. Ask them to answer the ones waiting." });
   box.push({ id: "h" + now.toString(36) + Math.random().toString(36).slice(2, 5), from: req.uid, by: users.shareName(req.uid), src: m.id, name: m.name, tester: JSON.parse(JSON.stringify(m.tester || {})), test: m.test || null, t: now }); saveShares();
+  try { dm.send(to, `@${users.shareName(req.uid)} sent you a bot: "${m.name}". Open Presets, then Shared with you, to add it.`, { quiet: true, from: users.shareName(req.uid) }); } catch {}
   res.json(okMsg);
 });
 app.get("/api/me/username", mySaved, (req, res) => res.json({ name: users.usernameOf(req.uid) }));
-app.get("/api/saved/inbox", mySaved, (req, res) => res.json({ items: (shares[req.uid] || []).map((x) => ({ id: x.id, by: x.by, name: x.name, t: x.t, test: x.test })) }));
+app.get("/api/saved/inbox", mySaved, (req, res) => { const box = shares[req.uid]; if (box) { const keep = box.filter((x) => !x.declined || Date.now() - (x.dt || x.t) < 30 * 86400000); if (keep.length !== box.length) { shares[req.uid] = keep; if (!keep.length) delete shares[req.uid]; saveShares(); } } res.json({ items: (shares[req.uid] || []).map((x) => ({ id: x.id, by: x.by, name: x.name, t: x.t, test: x.test, declined: !!x.declined })) }); }); // declined ones stay for 30 days so they can still be added later
 app.post("/api/saved/inbox/accept", mySaved, (req, res) => {
   const box = shares[req.uid] || [], i = box.findIndex((x) => x.id === (req.body && req.body.id)); if (i < 0) return res.status(404).json({ error: "That shared bot is no longer there." });
   if (saved.filter((m) => savedOwned(m, req.uid)).length >= 50) return res.status(400).json({ error: "You can keep up to 50 saved bots. Delete one first." });
@@ -1608,7 +1609,7 @@ app.post("/api/saved/inbox/accept", mySaved, (req, res) => {
   m.test = testSummary(m.tester); saved.push(m); saveSaved(); mkSaved(m); box.splice(i, 1); if (!box.length) delete shares[req.uid]; saveShares();
   res.json({ id: m.id, name: m.name });
 });
-app.post("/api/saved/inbox/decline", mySaved, (req, res) => { const box = shares[req.uid] || [], i = box.findIndex((x) => x.id === (req.body && req.body.id)); if (i >= 0) { box.splice(i, 1); if (!box.length) delete shares[req.uid]; saveShares(); } res.json({ ok: true }); });
+app.post("/api/saved/inbox/decline", mySaved, (req, res) => { const box = shares[req.uid] || [], i = box.findIndex((x) => x.id === (req.body && req.body.id)); if (i >= 0) { box[i].declined = true; box[i].dt = Date.now(); saveShares(); } res.json({ ok: true }); }); // kept (marked declined) so it can still be added from Presets
 
 // ---- API ----
 const asNum = (v) => { const n = Number(v); return Number.isFinite(n) ? n : NaN; };
