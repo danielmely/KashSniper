@@ -925,6 +925,7 @@ app.get("/api/admin/orders", users.requireOwner, (req, res) => { // all live ord
 import * as chat from "./chat.js";
 import * as dm from "./dm.js";
 import * as tg from "./tg.js";
+import * as screener from "./screener.js";
 import * as feed from "./feed.js";
 import * as support from "./support.js";
 import { buildPdf } from "./summary.js";
@@ -1058,6 +1059,8 @@ app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
     coins: codes.map((c) => { const r = stk.streakNow((t) => stk.resultOf(c, t), nc, 20); return { code: c, label: hist.COINS[c].label, len: r.len, dir: r.dir, last: stk.lastWindows(c, 24, nc), stats: stk.runStats(c) }; }),
     test: { running: STKW.running, p: STKW.p, err: STKW.err, at: STKW.res ? STKW.res.at : 0, days: STKW.res ? STKW.res.days : 0, tested: STKW.res ? STKW.res.tested : 0, rows: STKW.res ? STKW.res.all.map((x) => ({ coin: x.coin, n: x.vr ? x.vr.n : 0, mode: x.vr ? x.vr.mode : 0, side: x.side, min: x.min, trades: x.trades, win: x.win, pnl: x.pnl, roi: x.roi, oos: x.oos, holds: x.holds })).sort((a, b) => (b.holds - a.holds) || (b.pnl - a.pnl)).slice(0, 800) : [] } });
 });
+app.get("/api/admin/screener", users.requireOwner, (req, res) => res.json(screener.view()));
+app.post("/api/admin/screener", users.requireOwner, (req, res) => res.json({ settings: screener.setSettings(req.body || {}) }));
 app.get("/api/admin/streak", users.requireOwner, (req, res) => res.json({ on: SA.on, n: SA.n, coins: SA.coins, all: Object.entries(hist.COINS).map(([k, v]) => ({ code: k, label: v.label })), now: saNow() }));
 app.post("/api/admin/streak", users.requireOwner, (req, res) => { const b = req.body || {}; if (typeof b.on === "boolean") SA.on = b.on; if (b.n !== undefined) SA.n = Math.max(2, Math.min(10, Math.round(Number(b.n)) || 5)); if (Array.isArray(b.coins)) SA.coins = b.coins.filter((c) => hist.coinOk(c)); saSave(); res.json({ ok: true, on: SA.on, n: SA.n, coins: SA.coins }); });
 function ownerTg(text) { try { for (const o of users.userList()) if (users.isOwner(o.uid)) tg.send(o.uid, null, text); } catch {} }
@@ -1695,6 +1698,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); keeper(); setInterval(keeper, 3600000); };
   setTimeout(startKeeper, 20000);
   setTimeout(alertLoop, 30000);
+  screener.start(Object.fromEntries(["BTC", ...ALT].filter((c) => hist.COINS[c] && /^[A-Z]+-USD$/.test(hist.COINS[c].product || "")).map((c) => [c, hist.COINS[c].product])), (sg) => ownerTg(screener.message(sg)));
   setTimeout(() => { inboxReset(); deployNote(); }, 15000);
   tgDailyTimer();
   tg.poll();
