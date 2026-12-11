@@ -1888,3 +1888,15 @@ function bestTen8() {
 { const flag = path.join(process.env.DATA_DIR || "./data", "best-ten-v8.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const r of bestTen8()) console.log("BEST10 " + JSON.stringify(r)); console.log("BEST10-DONE"); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("BEST10 failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
 
 { const t = setTimeout(() => { try { const rows = Object.entries(shares).map(([uid, box]) => ({ to: users.usernameOf(uid) || "(no username)", n: box.length, items: box.map((x) => ({ by: x.by, name: x.name, ageMin: Math.round((Date.now() - x.t) / 60000) })) })); console.log("SHARES-NOW " + JSON.stringify({ boxes: rows.length, rows })); } catch (e) { console.log("SHARES-NOW failed " + e.message); } }, 60000); if (t.unref) t.unref(); }
+
+function slipReport9() {
+  const since = Date.now() - 36 * 3600000, own = users.allUserIds().find((u) => users.isOwner(u)), rows = [];
+  try { for (const ln of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (!ln) continue; try { const r = JSON.parse(ln); if (r.uid === own && r.t >= since && r.bot) rows.push(r); } catch {} } } catch {}
+  const fl = rows.filter((r) => Number(r.filled) > 0 && r.cost > 0 && Number.isFinite(r.saw)), by = {}, hist = { le0: 0, s1_2: 0, s3_5: 0, s6_9: 0, gt9: 0 };
+  let n = 0, c = 0, sum = 0, dollars = 0, mx = -99;
+  for (const r of fl) { const sl = r.cost / r.filled - r.saw, cc = (r.ticker.match(/^KX([A-Z]+?)(15M|D)/) || [])[1] || "?"; n++; c += r.filled; sum += sl * r.filled; dollars += (sl * r.filled) / 100; if (sl > mx) mx = sl; const b = (by[cc] ||= { orders: 0, contracts: 0, sum: 0 }); b.orders++; b.contracts += r.filled; b.sum += sl * r.filled; if (sl <= 0.5) hist.le0++; else if (sl <= 2.5) hist.s1_2++; else if (sl <= 5.5) hist.s3_5++; else if (sl <= 9.5) hist.s6_9++; else hist.gt9++; }
+  let skips = 0, moved = 0; try { for (const ln of fs.readFileSync(SKIPS(), "utf8").split("\n")) { if (!ln) continue; try { const r = JSON.parse(ln); if (r.uid === own && r.t >= since) { skips++; if (/price moved/.test(r.skipped || "")) moved++; } } catch {} } } catch {}
+  const limits = fl.map((r) => r.limit - r.saw).filter(Number.isFinite), lim = limits.length ? Math.round((limits.reduce((a, x) => a + x, 0) / limits.length) * 10) / 10 : null;
+  return { hours: 36, orders: rows.length, filledOrders: n, contracts: c, avgSlipCents: c ? Math.round((sum / c) * 100) / 100 : null, maxSlipCents: n ? Math.round(mx * 10) / 10 : null, totalExtraCostUsd: Math.round(dollars * 100) / 100, allowanceAvgCents: lim, hist, byCoin: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, { orders: v.orders, contracts: v.contracts, avg: Math.round((v.sum / v.contracts) * 100) / 100 }])), skippedOrders: skips, skippedPriceMoved: moved };
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "slip-report-v9.done"); const t = setTimeout(() => { try { console.log("SLIP-REPORT " + JSON.stringify(slipReport9())); } catch (e) { console.log("SLIP-REPORT failed " + e.message); } }, 60000); if (t.unref) t.unref(); }
