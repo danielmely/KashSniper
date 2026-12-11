@@ -1154,7 +1154,7 @@ async function lswJob(uid) {
     lswRun.done++; if (lswRun.done % 3 === 0) await new Promise((r) => setImmediate(r));
   }
   rows.sort((p, q) => q.score - p.score);
-  lswRes = { at: Date.now(), secs: Math.round((Date.now() - t0) / 1000), tested: lswRun.done, perBet: per, found: rows.length, rows: rows.slice(0, 40).map((r, i) => ({ id: i, ...r })), note: lswRun.note };
+  lswRes = { at: Date.now(), secs: Math.round((Date.now() - t0) / 1000), tested: lswRun.done, perBet: per, found: rows.length, rows: (() => { const pick = new Set(); const top = (f) => rows.slice().sort(f).slice(0, 30).forEach((r) => pick.add(r)); top((a, b) => b.score - a.score); top((a, b) => b.d365.win - a.d365.win); top((a, b) => b.est30 - a.est30); top((a, b) => a.d365.dd - b.d365.dd); return [...pick].sort((a, b) => b.score - a.score).map((r, i) => ({ id: i, ...r })); })(), note: lswRun.note };
   try { fs.writeFileSync(LSW_FILE, JSON.stringify(lswRes)); } catch {}
   lswRun.running = false;
 }
