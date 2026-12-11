@@ -1590,7 +1590,10 @@ app.post("/api/saved/share", mySaved, (req, res) => {
   if (to === req.uid) return res.status(400).json({ error: "That is your own username." });
   L.push(now); shareSent.set(req.uid, L);
   const box = shares[to] || (shares[to] = []);
-  if (box.length >= 20 || box.some((x) => x.from === req.uid && x.src === m.id)) return res.json(okMsg);
+  console.log("SHARE " + JSON.stringify({ from: users.usernameOf(req.uid), to: users.usernameOf(to), bot: m.name, pending: box.length }));
+  const dup = box.findIndex((x) => x.from === req.uid && x.src === m.id);
+  if (dup >= 0) box.splice(dup, 1); // sending the same bot again replaces the one still waiting, so it shows up as new
+  if (box.length >= 20) return res.status(409).json({ error: "Their inbox is full. Ask them to answer the ones waiting." });
   box.push({ id: "h" + now.toString(36) + Math.random().toString(36).slice(2, 5), from: req.uid, by: users.shareName(req.uid), src: m.id, name: m.name, tester: JSON.parse(JSON.stringify(m.tester || {})), test: m.test || null, t: now }); saveShares();
   res.json(okMsg);
 });
@@ -1833,3 +1836,5 @@ function bestTen8() {
   return out;
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "best-ten-v8.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; for (const r of bestTen8()) console.log("BEST10 " + JSON.stringify(r)); console.log("BEST10-DONE"); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("BEST10 failed " + e.message); } }, 90000); if (t.unref) t.unref(); }
+
+{ const t = setTimeout(() => { try { const rows = Object.entries(shares).map(([uid, box]) => ({ to: users.usernameOf(uid) || "(no username)", n: box.length, items: box.map((x) => ({ by: x.by, name: x.name, ageMin: Math.round((Date.now() - x.t) / 60000) })) })); console.log("SHARES-NOW " + JSON.stringify({ boxes: rows.length, rows })); } catch (e) { console.log("SHARES-NOW failed " + e.message); } }, 60000); if (t.unref) t.unref(); }
