@@ -164,11 +164,11 @@ export function backtest(samples, opts = {}) {
   const cov = { eligible: all.length, markets: win.length, oldest: all.length ? all[0].close * 1000 : null, newest: all.length ? all[all.length - 1].close * 1000 : null };
   cov.spanDays = cov.oldest ? Math.max(0, (Math.min(now, cov.newest) - Math.max(cov.oldest, from * 1000)) / (DAY * 1000)) : 0;
   const per = Object.fromEntries(kinds.map((k) => [k, { kind: k, label: k === "combo" ? "Combo: " + o.combo.kinds.map((m) => KINDS[m].label).join(" + ") : KINDS[k].label, trades: 0, wins: 0, pnl: 0, staked: 0 }]));
-  let winPnl = 0, bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
+  const daily = []; let winPnl = 0, bal = amount, peak = amount, maxDd = 0, trades = 0, wins = 0, staked = 0, dayKey = -1, dayStart = amount, dayPeak = amount, halted = false, haltDays = 0; const curve = [[win.length ? win[0].close * 1000 : now, amount]];
   const useLn = kinds.includes("learner") || (cb && o.combo.kinds.includes("learner")); if (useLn) o.lrn = LN.walk(all); // walk-forward learner, trained on the whole saved history up to each decision
   const sz = {}, tiers = []; for (const kd of kinds) { tiers.push({ kd, oo: o, pct: o.pct }); if (kd === "trend" && o.stack.on) tiers.push({ kd, oo: { ...o, kp: { ...o.kp, trend: { ...o.kp.trend, z: o.stack.z } } }, pct: o.stack.pct }); }
   for (const s of win) {
-    const dk = Math.floor(s.close / DAY); if (dk !== dayKey) { dayKey = dk; dayStart = bal; dayPeak = bal; halted = false; }
+    const dk = Math.floor(s.close / DAY); if (dk !== dayKey) { if (dayKey >= 0) daily.push([dayKey, bal - dayStart]); dayKey = dk; dayStart = bal; dayPeak = bal; halted = false; }
     if (o.lrn) LN.advance(o.lrn, s.close);
     if (halted) continue;
     if (!inHours(o.hrFrom, o.hrTo, s.close * 1000)) continue;
@@ -203,6 +203,7 @@ export function backtest(samples, opts = {}) {
       if (o.profitUsd && bal - dayStart >= o.profitUsd) { halted = true; haltDays++; break; }
     }
   }
+  if (dayKey >= 0) daily.push([dayKey, bal - dayStart]);
   const step = Math.max(1, Math.ceil(curve.length / 160)), cv = curve.filter((_, i) => i % step === 0 || i === curve.length - 1);
-  return { news: opts.skipDay ? { skippedMarkets: newsSkipped, newsDays: newsDays.size } : null, days, amount, minutes: minutes[0], minutesList: minutes, pct: o.pct, opts: o, haltDays, kinds, coverage: cov, start: amount, end: bal, pnl: bal - amount, ret: (bal - amount) / amount, trades, winRate: trades ? wins / trades : null, avgBet: trades ? staked / trades : null, avgWin: wins ? winPnl / wins : null, maxDrawdown: maxDd, perKind: kinds.map((k) => ({ ...per[k], winRate: per[k].trades ? per[k].wins / per[k].trades : null })), curve: cv };
+  return { news: opts.skipDay ? { skippedMarkets: newsSkipped, newsDays: newsDays.size } : null, days, amount, minutes: minutes[0], minutesList: minutes, pct: o.pct, opts: o, haltDays, kinds, coverage: cov, start: amount, end: bal, pnl: bal - amount, ret: (bal - amount) / amount, trades, winRate: trades ? wins / trades : null, avgBet: trades ? staked / trades : null, avgWin: wins ? winPnl / wins : null, maxDrawdown: maxDd, perKind: kinds.map((k) => ({ ...per[k], winRate: per[k].trades ? per[k].wins / per[k].trades : null })), curve: cv, daily };
 }

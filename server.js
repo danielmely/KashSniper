@@ -1140,7 +1140,9 @@ async function lswJob(uid) {
     for (const v of vars) for (const m of mins) add((KINDS[k].label || k) + " " + m + "m", { kinds: [k], minutes: [m], kp: { [k]: { ...d, ...v } }, sides: "both", sizeMode: "pct", pct: 5, maxBet: 250 }, coin, "grid");
   }
   lswRun = { running: true, done: 0, total: cands.length, startedAt: t0, note: "" };
-  const run = (smp, cfg, coin, days, endAgo) => { const b = backtest(smp, { ...cfg, coin, days, now: Date.now() - (endAgo || 0) * DAY, amount: 10000, sizeMode: "fixed", fixed: per, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0, skipDay: skipH.size ? (c) => skipH.has(hourET(c * 1000)) : undefined }); return { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), dd: Math.round((b.maxDrawdown || 0) * 10000) }; };
+  const run = (smp, cfg, coin, days, endAgo) => { const b = backtest(smp, { ...cfg, coin, days, now: Date.now() - (endAgo || 0) * DAY, amount: 10000, sizeMode: "fixed", fixed: per, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0, skipDay: skipH.size ? (c) => skipH.has(hourET(c * 1000)) : undefined }); const r = { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), dd: Math.round((b.maxDrawdown || 0) * 10000) };
+    if (days === 365 && !endAgo) { const dl = b.daily || [], mp = new Map(dl.map((x) => [x[0], x[1]])); if (dl.length) { const lo = dl[0][0], hi = dl[dl.length - 1][0], v = []; for (let k = lo; k <= hi; k++) v.push(mp.get(k) || 0); const worst = (w) => { let cur = 0, mn = 0; for (let i = 0; i < v.length; i++) { cur += v[i]; if (i >= w) cur -= v[i - w]; if (i >= w - 1 && cur < mn) mn = cur; } if (v.length < w) mn = Math.min(0, v.reduce((a, c) => a + c, 0)); return Math.round(-mn * 100) / 100; }; r.wd = worst(1); r.ww = worst(7); r.wm = worst(30); } }
+    return r; };
   const rows = [], cache = {};
   for (const x of cands) {
     if (Date.now() - t0 > 14 * 60000) { lswRun.note = "Stopped at the time limit; showing what was found."; break; }

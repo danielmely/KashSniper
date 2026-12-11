@@ -170,6 +170,15 @@ test("the live bot ignores trades made outside the app: open money, the kill swi
   assert.deepEqual(deleted, ["/portfolio/events/orders/a"], "and cancels only the app's own resting order");
 });
 
+test("backtest reports each day's profit so worst day, week and month can be worked out", async () => {
+  const { backtest } = await import("../backtest.js");
+  const mk = (i) => { const b = Array.from({ length: 31 }, () => 100); const p = new Array(31).fill(255); for (let k = 1; k <= 14; k++) p[k] = 80; return { cat: "BTC", close: 1.7e9 + i * 3600 * 5, b: Float32Array.from(b), p: Uint8Array.from(p), tg: 100, won: i % 3 !== 0 }; };
+  const samples = Array.from({ length: 120 }, (_, i) => mk(i));
+  const r = backtest(samples, { kinds: ["favorite"], minutes: [4], days: 9999, now: (1.7e9 + 120 * 3600 * 5 + 10) * 1000, sizeMode: "fixed", fixed: 10 });
+  assert.ok(r.daily.length >= 20 && r.daily.length <= 30, "one entry per trading day");
+  assert.ok(Math.abs(r.daily.reduce((a, x) => a + x[1], 0) - r.pnl) < 1e-6, "daily profits add up to the total");
+});
+
 test("flip guard: admin-only exit sells for +1c in the last minute when the price is back near target", async () => {
   const { backtest } = await import("../backtest.js");
   const mk = (i) => { const b = Array.from({ length: 31 }, (_, k) => 100 + 0.05 * Math.sin(k * 1.7)); b[1] = 100.01; const p = new Array(31).fill(255); for (let k = 1; k <= 14; k++) p[k] = k === 1 ? 92 : 75; return { b, p, tg: 100, won: false, close: 1.7e9 + i * 900 }; };
