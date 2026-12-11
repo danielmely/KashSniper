@@ -1543,6 +1543,7 @@ async function reportFor(req) {
       const L = liveFor(uid), lab = (id) => (botmod.PRESETS[id] && botmod.PRESETS[id].label) || ((saved.find((m) => m.id === id) || {}).name) || id, tk = {};
       for (const id of L.state.botIds || []) { try { for (const x of readTrades(owner ? id : ppId(uid, id))) if (x.ticker && !tk[x.ticker]) tk[x.ticker] = id; } catch {} }
       const g = {}; for (const x of t) { const id = (ent[x.ticker] && ent[x.ticker].b) || (by[x.ticker] && by[x.ticker].bot) || tk[x.ticker] || "_other"; (g[id] ||= []).push(x); }
+      for (const id of L.state.botIds || []) if (!g[id]) g[id] = []; // followed bots with no real trades yet still get a card (zero trades)
       for (const [id, arr] of Object.entries(g)) sets.push({ id: "live:" + id, label: id === "_other" ? "Live, earlier trades (bot not recorded)" : lab(id) + " (live)", coin: "", t: arr, live: true, hidden: id === "_other" }); // hidden = not shown as its own card in the report, but its trades still count in the totals, charts and downloads
     }
   }
