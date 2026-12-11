@@ -1698,7 +1698,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); keeper(); setInterval(keeper, 3600000); };
   setTimeout(startKeeper, 20000);
   setTimeout(alertLoop, 30000);
-  screener.start(Object.fromEntries(["BTC", ...ALT].filter((c) => hist.COINS[c] && /^[A-Z]+-USD$/.test(hist.COINS[c].product || "")).map((c) => [c, hist.COINS[c].product])), (sg) => ownerTg(screener.message(sg)));
+  { const cl = ["BTC", ...ALT].filter((c) => hist.COINS[c] && /^[A-Z]+-USD$/.test(hist.COINS[c].product || "")); screener.start({ products: Object.fromEntries(cl.map((c) => [c, hist.COINS[c].product])), series: Object.fromEntries(cl.map((c) => [c, hist.COINS[c].series])), samples: (c) => hist.samplesFor(c), notify: (sg) => ownerTg(screener.message(sg)) }); }
   setTimeout(() => { inboxReset(); deployNote(); }, 15000);
   tgDailyTimer();
   tg.poll();
