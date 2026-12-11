@@ -61,6 +61,10 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
     { const z = ((S.sz = S.sz || {})[lot.tier || lot.kind] = S.sz[lot.tier || lot.kind] || { streak: 0, n: 0, w: 0 }); z.n++; if (pnl > 0) { z.w++; z.streak = 0; } else z.streak++; } // record behind Martingale and Kelly sizing
     if (S.run) { S.run.n++; if (pnl > 0) S.run.wins++; }
     const tr = { t: now, ticker: lot.ticker, side: lot.side, minute: lot.minute, part: lot.part, contracts: lot.contracts, entry: lot.entry, cost, pnl, ret: cost ? pnl / cost : 0, reason, result, expected: lot.expected };
+    if (lot.fs && Object.keys(lot.fs).length && reason !== "flip guard") { // what the flip guard would have done on this bet (real timing and prices), logged without acting
+      const n = lot.contracts, ent = lot.entry + feeC(lot.entry), w = {}; for (const [k, v] of Object.entries(lot.fs)) w[k] = { bid: v.bid, pnl: Math.round(n * (v.bid - feeC(v.bid) - ent)) / 100 };
+      (S.flipLog ||= []).unshift({ t: now, ticker: lot.ticker, kind: lot.kind, side: lot.side, entry: lot.entry, n, held: Math.round(pnl * 100) / 100, w }); if (S.flipLog.length > 400) S.flipLog.length = 400;
+    }
     S.trades.unshift(tr); try { onTrade(tr); } catch {}
     if (S.trades.length > 500) S.trades.length = 500;
     S.lots = S.lots.filter((l) => l !== lot);
@@ -150,6 +154,13 @@ export function createBot({ learnOf = () => null, adminOk = () => true, recFor, 
       lot.soldCnt += n; lot.proceeds += money; S.cash += money; lot.tp = null; if (hitSl) lot.sl = 0;
       note(now, `Sold ${n} ${lot.side.toUpperCase()} at ${bid}¢ (${hitTp ? "target hit" : hitSl ? "stop loss" : "RSI turned against it"}).`);
       if (lot.soldCnt >= lot.contracts) closeLot(lot, now, hitTp ? "target hit" : hitSl ? "stop loss" : "RSI exit", null, 0);
+    }
+    // 2a. flip guard what-if: note the price the guard would have sold at (3 widths), without selling
+    if (left <= 5 && left > 1) for (const lot of S.lots) {
+      if (lot.ticker !== mkt.ticker || lot.soldCnt > 0 || !(mkt.spot > 0 && mkt.target > 0 && mkt.vol > 0)) continue;
+      const bid = lot.side === "yes" ? 100 - mkt.noAsk : 100 - mkt.yesAsk; if (!(bid >= 1) || bid - feeC(bid) < lot.entry + feeC(lot.entry) + 1) continue;
+      const c = ctxOf(mkt.spot, mkt.target, mkt.vol, 1); if (!c) continue; const fs = (lot.fs = lot.fs || {});
+      for (const thr of [0.25, 0.5, 1]) if (!fs[thr] && (lot.side === "yes" ? c.d < thr : c.d > -thr)) fs[thr] = { bid };
     }
     // 2b. flip guard (admin): in the last 5 seconds, if the index is back near the target and the bet is up at least 1c after fees, sell it
     if (left <= 5 && left > 1) for (const lot of [...S.lots]) {

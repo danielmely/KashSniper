@@ -1441,13 +1441,15 @@ function rpDraw(){const j=RP,t=j.totals,el=$('rpBody');
  <div class="kv"><span>Total bet</span><span>${bal(t.wagered)}</span></div>
  <div class="kv"><span>Return on bets</span><span class="${rpCls(t.roi||0)}">${rpPct(t.roi)}</span></div></div>
  <div class="card"><div style="display:flex;align-items:center;gap:2px"><div class="q label" style="font-weight:650">By bot</div><button type="button" class="info" aria-label="About this box" onclick="var n=document.getElementById('rpBotI');n.style.display=n.style.display==='none'?'':'none'">ⓘ</button></div><div class="ktip" id="rpBotI" style="display:none;margin:0 0 6px">The next-30-days figure repeats this bot's average daily result over the time it was in use. It is a rough guess, not a promise, and is shakier the fewer trades there are. Real trades made before bots were recorded are grouped separately.</div>${rows}</div>${rpEdge(j.edge)}
+ ${ADM()?`<div class="card" id="rpFlip"><div class="small">Loading…</div></div>`:''}
  <div class="card"><div class="q label" style="font-weight:650">Download</div>
  <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px">
  <button class="btn2" style="min-height:46px" onclick="rpDl('summary')">Totals by bot (.csv)</button>
  <button class="btn2" style="min-height:46px" onclick="rpDl('daily')">Day by day (.csv)</button>
  <button class="btn2" style="min-height:46px" onclick="rpDl('trades')">Every trade, ${t.trades} rows (.csv)</button>
  <button class="btn2" style="min-height:46px" onclick="rpCopy(this)">Copy everything as text</button></div>
- <div class="hint" style="margin-top:8px">Spreadsheets like Numbers and Excel open .csv files.</div></div>`}
+ <div class="hint" style="margin-top:8px">Spreadsheets like Numbers and Excel open .csv files.</div></div>`;if(ADM())fgLoad()}
+async function fgLoad(){const el=$("rpFlip");if(!el)return;try{const r=await fetch("/api/admin/flip-log",{headers:authHdr()});if(!r.ok)return;const j=await r.json(),T=j.totals||{},ks=Object.keys(T).sort((a,b)=>a-b),m=v=>(v<0?"−$":"+$")+Math.abs(v).toFixed(2),nm={"0.25":"Close","0.5":"Near","1":"Wide"};el.innerHTML=`<div style="display:flex;align-items:center;gap:2px"><div class="q label" style="font-weight:650">Flip guard what-if</div><button type="button" class="info" aria-label="About this box" onclick="var n=document.getElementById('rpFlipI');n.hidden=!n.hidden">ⓘ</button></div><div class="ktip" id="rpFlipI" hidden>Every paper bot quietly notes, in the last 5 seconds, when the flip guard would have sold for at least 1¢ profit. When the bet settles, this compares what the guard would have made with what the bet actually made. Nothing is sold.</div>${ks.length?ks.map(k=>{const t=T[k];return `<div class="kv"><span>${nm[k]||k} (${k})<div class="small">${t.n} times · better ${t.better} · worse ${t.worse}</div></span><span><b class="${t.delta>=0?"up":"dn"}">${m(t.delta)}</b><div class="small">kept ${m(t.held)} · would sell ${m(t.sold)}</div></span></div>`}).join(""):`<div class="small" style="margin-top:6px">Nothing yet. It fills in as bets settle.</div>`}`}catch(e){}}
 const rpQ2=v=>{v=v==null?'':String(v);return /[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v}
 const rpCsv=(head,rows)=>[head.join(','),...rows.map(r=>r.map(rpQ2).join(','))].join('\n')
 const rpF=(v,d=2)=>v==null?'':(+v).toFixed(d)

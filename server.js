@@ -570,6 +570,29 @@ function flipStudy5() {
   return { out, sum };
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "flip-study-v5.done"); const t = setTimeout(() => { try { if (fs.existsSync(flag)) return; const r = flipStudy5(); for (const b of r.out) console.log("FLIP-STUDY5 " + JSON.stringify(b)); console.log("FLIP-STUDY5-SUMMARY " + JSON.stringify(r.sum)); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("FLIP-STUDY5 failed " + e.message); } }, 200000); if (t.unref) t.unref(); }
+
+async function flipSearch6() {
+  const smp = samplesWith("BTC"), kinds = Object.keys(KINDS).filter((k) => !["learner", "flip"].includes(k) && DEF[k]), mins = [2, 3, 4, 5, 6, 8, 10, 12], t0 = Date.now(), rows = [];
+  const f = (r) => ({ n: r.trades, ret: Math.round(r.ret * 1000) / 10, dd: Math.round((r.maxDrawdown || 0) * 1000) / 10, win: Math.round(r.winRate * 1000) / 10 });
+  const DAY = 86400000, half = (o) => [f(backtest(smp, { ...o, days: 182, now: Date.now() - 182 * DAY })), f(backtest(smp, { ...o, days: 182 }))];
+  for (const k of kinds) {
+    const d = DEF[k], vars = [{}]; if (d.lo !== undefined && d.hi !== undefined) vars.push({ lo: Math.min(d.lo + 10, 90) }, { hi: Math.max(d.hi - 10, 10) }, { lo: Math.min(d.lo + 10, 90), hi: Math.max(d.hi - 10, 10) });
+    for (const v of vars) for (const m of mins) {
+      if (Date.now() - t0 > 12 * 60000) break;
+      const cfg = { kinds: [k], minutes: [m], kp: { [k]: { ...d, ...v } }, sides: "both", sizeMode: "pct", pct: 5, maxBet: 250, coin: "BTC", days: 365, amount: 1000, tpAbs: 0, dayStop: 0, ddStop: 0 };
+      try {
+        const b = backtest(smp, { ...cfg, flip: 0 }); if (b.trades < 150) continue; const a = f(b), res = {};
+        for (const fl of [0.25, 0.5, 1, 3]) res[fl] = f(backtest(smp, { ...cfg, flip: fl }));
+        let best = 0.25; for (const fl of [0.5, 1, 3]) if (res[fl].ret > res[best].ret) best = fl;
+        rows.push({ k, m, v, a, best, r: res[best], d: Math.round((res[best].ret - a.ret) * 10) / 10, cfg });
+      } catch {}
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+  rows.sort((x, y) => y.d - x.d); const top = rows.slice(0, 30).map((x) => { const h0 = half({ ...x.cfg, flip: 0 }), h1 = half({ ...x.cfg, flip: x.best }); return { kind: x.k, minute: x.m, range: x.v, flip: x.best, base: x.a, withFlip: x.r, delta: x.d, olderHalf: { base: h0[0].ret, flip: h1[0].ret, n: h0[0].n }, newerHalf: { base: h0[1].ret, flip: h1[1].ret, n: h0[1].n } }; });
+  return { tested: rows.length, big: rows.filter((x) => x.d >= 20).length, top, secs: Math.round((Date.now() - t0) / 1000) };
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "flip-search-v6.done"); const t = setTimeout(async () => { try { if (fs.existsSync(flag)) return; const r = await flipSearch6(); for (const b of r.top) console.log("FLIP-SEARCH6 " + JSON.stringify(b)); console.log("FLIP-SEARCH6-SUMMARY " + JSON.stringify({ tested: r.tested, deltaAtLeast20: r.big, secs: r.secs })); fs.writeFileSync(flag, new Date().toISOString()); } catch (e) { console.log("FLIP-SEARCH6 failed " + e.message); } }, 220000); if (t.unref) t.unref(); }
 app.post("/api/admin/paper/reset", users.requireOwner, (req, res) => res.json({ ok: true, reset: resetAllPaper() }));
 (() => { // one-time, on the first start after this update: the paper bots now use realistic fills, so their old profit and loss no longer compares
   const flag = path.join(process.env.DATA_DIR || "./data", "paper-realistic-reset-v1.done");
@@ -619,7 +642,7 @@ async function botLoop() {
   for (;;) { botStepNow(); await new Promise((r) => setTimeout(r, 250)); }
 }
 app.use((req, res, next) => (req.path === "/api/backtest/import" || req.path === "/api/stripe/webhook" ? next() : express.json()(req, res, next)));
-import { backtest, KINDS, usable } from "./backtest.js";
+import { backtest, KINDS, DEF, usable } from "./backtest.js";
 import * as learner from "./learner.js";
 import { EXTRA_KINDS } from "./strategy.js";
 const btCache = new Map(); // identical settings on identical history give the identical answer (for the same minute)
@@ -1102,6 +1125,17 @@ app.get("/api/admin/streak/data", users.requireOwner, (req, res) => {
   res.json({ nc, alerts: { on: SA.on, n: SA.n, coins: SA.coins }, log: (SA.log || []).slice(-15).reverse(),
     coins: codes.map((c) => { const r = stk.streakNow((t) => stk.resultOf(c, t), nc, 20); return { code: c, label: hist.COINS[c].label, len: r.len, dir: r.dir, last: stk.lastWindows(c, 24, nc), stats: stk.runStats(c) }; }),
     test: { running: STKW.running, p: STKW.p, err: STKW.err, at: STKW.res ? STKW.res.at : 0, days: STKW.res ? STKW.res.days : 0, tested: STKW.res ? STKW.res.tested : 0, rows: STKW.res ? STKW.res.all.map((x) => ({ coin: x.coin, n: x.vr ? x.vr.n : 0, mode: x.vr ? x.vr.mode : 0, side: x.side, min: x.min, trades: x.trades, win: x.win, pnl: x.pnl, roi: x.roi, oos: x.oos, holds: x.holds })).sort((a, b) => (b.holds - a.holds) || (b.pnl - a.pnl)).slice(0, 800) : [] } });
+});
+app.get("/api/admin/flip-log", users.requireOwner, (req, res) => {
+  const T = {}, by = {}, recent = [];
+  for (const [id, b] of Object.entries(bots)) for (const e of (b.state.flipLog || [])) {
+    const name = (botmod.PRESETS[id] && botmod.PRESETS[id].label) || ((saved.find((m) => m.id === id) || {}).name) || id.slice(0, 8);
+    for (const [thr, v] of Object.entries(e.w || {})) { const t = T[thr] || (T[thr] = { n: 0, held: 0, sold: 0, better: 0, worse: 0 }); t.n++; t.held += e.held; t.sold += v.pnl; if (v.pnl > e.held + 0.005) t.better++; else if (v.pnl < e.held - 0.005) t.worse++; const g = ((by[name] ||= {})[thr] ||= { n: 0, delta: 0 }); g.n++; g.delta += v.pnl - e.held; }
+    recent.push({ t: e.t, bot: name, kind: e.kind, side: e.side, entry: e.entry, n: e.n, held: e.held, w: e.w });
+  }
+  recent.sort((a, b) => b.t - a.t);
+  const r2 = (x) => Math.round(x * 100) / 100;
+  res.json({ totals: Object.fromEntries(Object.entries(T).map(([k, v]) => [k, { ...v, held: r2(v.held), sold: r2(v.sold), delta: r2(v.sold - v.held) }])), bots: Object.fromEntries(Object.entries(by).map(([n, o]) => [n, Object.fromEntries(Object.entries(o).map(([k, v]) => [k, { n: v.n, delta: r2(v.delta) }]))])), recent: recent.slice(0, 40) });
 });
 app.get("/api/admin/screener", users.requireOwner, (req, res) => res.json(screener.view()));
 app.post("/api/admin/screener", users.requireOwner, (req, res) => res.json({ settings: screener.setSettings(req.body || {}) }));

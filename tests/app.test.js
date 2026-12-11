@@ -196,3 +196,15 @@ test("daily profit stop and stop loss (dollars) halt a backtest day", async () =
   assert.ok(capped.trades < free.trades, "the profit goal stops the day early");
   assert.equal(backtest(samples, { ...base, profitUsd: 0 }).trades, free.trades);
 });
+
+test("flip guard what-if: logs what the guard would have sold for, without selling", async () => {
+  const bm = await import("../bot.js"), now = 1.8e12, close = now + 297000, mk = (ya, na) => ({ ticker: "KXBTC15M-WI", close, yesAsk: ya, noAsk: na, spot: 100, target: 100, vol: 0.001 });
+  const cfg = { kinds: ["favorite"], minutes: [5], kp: { favorite: { lo: 1, hi: 99 } }, sizeMode: "fixed", fixed: 5, sides: "yes" };
+  const b = bm.createBot({ state: bm.newState(100) }); b.setStrategy({ mode: "preset", cfg }); b.setEnabled(true);
+  b.step(now, mk(70, 32)); b.step(now + 1600, mk(70, 32)); assert.equal(b.state.lots.length, 1);
+  b.step(close - 4000, mk(78, 24)); assert.equal(b.state.lots.length, 1, "nothing is sold");
+  assert.ok(b.state.lots[0].fs && b.state.lots[0].fs[0.25], "the would-be sale price is noted");
+  b.step(close + 1000, mk(99, 2), { "KXBTC15M-WI": "yes" });
+  const log = b.state.flipLog && b.state.flipLog[0]; assert.ok(log, "a what-if entry is logged when the bet settles");
+  assert.ok(log.w[0.25].pnl < log.held, "holding to a win beats selling early here");
+});
