@@ -1900,3 +1900,21 @@ function slipReport9() {
   return { hours: 36, orders: rows.length, filledOrders: n, contracts: c, avgSlipCents: c ? Math.round((sum / c) * 100) / 100 : null, maxSlipCents: n ? Math.round(mx * 10) / 10 : null, totalExtraCostUsd: Math.round(dollars * 100) / 100, allowanceAvgCents: lim, hist, byCoin: Object.fromEntries(Object.entries(by).map(([k, v]) => [k, { orders: v.orders, contracts: v.contracts, avg: Math.round((v.sum / v.contracts) * 100) / 100 }])), skippedOrders: skips, skippedPriceMoved: moved };
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "slip-report-v9.done"); const t = setTimeout(() => { try { console.log("SLIP-REPORT " + JSON.stringify(slipReport9())); } catch (e) { console.log("SLIP-REPORT failed " + e.message); } }, 60000); if (t.unref) t.unref(); }
+
+function missReport10() {
+  const since = Date.now() - 36 * 3600000, own = users.allUserIds().find((u) => users.isOwner(u)), rows = [];
+  try { for (const ln of fs.readFileSync(LEDGER(), "utf8").split("\n")) { if (!ln) continue; try { const r = JSON.parse(ln); if (r.uid === own && r.t >= since && r.bot) rows.push(r); } catch {} } } catch {}
+  const cnt = (f) => rows.reduce((o, r) => { const k = f(r); o[k] = (o[k] || 0) + 1; return o; }, {}), nf = rows.filter((r) => !(Number(r.filled) > 0));
+  const bucket = (p) => (p == null ? "?" : p < 40 ? "<40" : p < 60 ? "40-59" : p < 80 ? "60-79" : p < 90 ? "80-89" : p < 95 ? "90-94" : "95+");
+  const coin = (r) => (String(r.ticker || "").match(/^KX([A-Z]+?)(15M|D)/) || [])[1] || "?";
+  const rate = (f) => { const o = {}; for (const r of rows) { const k = f(r); const b = (o[k] ||= { n: 0, filled: 0 }); b.n++; if (Number(r.filled) > 0) b.filled++; } return Object.fromEntries(Object.entries(o).map(([k, v]) => [k, v.n + ":" + Math.round((v.filled / v.n) * 100) + "%"])); };
+  const why = cnt.call(null, () => 0), w = {}; for (const r of nf) { const k = r.miss ? (/moved up/.test(r.miss.why || "") ? "price moved up past allowance" : /no offers/.test(r.miss.why || "") ? "no offers" : /vanished|too small/.test(r.miss.why || "") ? "offer vanished/too small" : r.miss.why || r.miss.err || "other") : (r.status || "no miss info"); w[k] = (w[k] || 0) + 1; }
+  const ms = rows.filter((r) => Number.isFinite(r.orderMs)).map((r) => r.orderMs).sort((a, b) => a - b), pm = rows.filter((r) => Number.isFinite(r.prepMs)).map((r) => r.prepMs).sort((a, b) => a - b), q = (a, p) => (a.length ? a[Math.min(a.length - 1, Math.floor(a.length * p))] : null);
+  const moves = nf.filter((r) => r.miss && r.miss.now != null).map((r) => r.miss.now - r.miss.saw), avgMove = moves.length ? Math.round((moves.reduce((a, x) => a + x, 0) / moves.length) * 10) / 10 : null;
+  const dup = {}; for (const r of rows) { const k = r.ticker + "|" + r.bot; dup[k] = (dup[k] || 0) + 1; }
+  const retried = rows.filter((r) => r.retried).length, rescued = rows.filter((r) => r.retried && r.filled > 0).length;
+  const missSizes = nf.filter((r) => r.miss && r.miss.size != null).map((r) => r.miss.size);
+  const hr = (t) => new Date(t - 5 * 3600000).getUTCHours();
+  return { orders: rows.length, status: cnt((r) => r.status || "?"), why: w, fillRateByPrice: rate((r) => bucket(r.saw)), fillRateByCoin: rate(coin), fillRateByBot: rate((r) => String(r.bot).slice(0, 14)), fillRateBySide: rate((r) => r.side), orderMs: { p50: q(ms, 0.5), p90: q(ms, 0.9) }, prepMs: { p50: q(pm, 0.5), p90: q(pm, 0.9) }, avgAskMoveWhenMissed: avgMove, retried, rescued, sameMarketSameBotRepeats: Object.values(dup).filter((x) => x > 1).length, missSizeMedian: missSizes.length ? missSizes.sort((a, b) => a - b)[Math.floor(missSizes.length / 2)] : null, missesByHourET: cnt.call(null, () => 0) && nf.reduce((o, r) => { const h = hr(r.t); o[h] = (o[h] || 0) + 1; return o; }, {}), sample: nf.slice(0, 6).map((r) => ({ c: coin(r), side: r.side, saw: r.saw, limit: r.limit, miss: r.miss ? { now: r.miss.now, why: r.miss.why, size: r.miss.size, retry: r.miss.retry } : null, status: r.status })) };
+}
+{ const t = setTimeout(() => { try { console.log("MISS-REPORT " + JSON.stringify(missReport10())); } catch (e) { console.log("MISS-REPORT failed " + e.message); } }, 60000); if (t.unref) t.unref(); }
