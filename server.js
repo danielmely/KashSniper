@@ -943,7 +943,7 @@ const CBOT_FILE = () => path.join(process.env.DATA_DIR || "./data", "combo-bots.
 let cbots = null; const cbLoad = () => { if (!cbots) { try { cbots = JSON.parse(fs.readFileSync(CBOT_FILE(), "utf8")); } catch { cbots = []; } } return cbots; };
 const cbSave = () => { try { fs.writeFileSync(CBOT_FILE(), JSON.stringify(cbots)); } catch {} };
 const cbClean = (r) => { const num = (v, d, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d)); let kmin = Math.round(num(r.kmin, 2, 1, 14)), kmax = Math.round(num(r.kmax, 4, 1, 14)); if (kmin > kmax) [kmin, kmax] = [kmax, kmin]; return { coins: (Array.isArray(r.coins) ? r.coins : []).filter((c) => ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(c)), n: Math.round(num(r.n, 3, 2, 6)), kmin, kmax, minLeg: num(r.minLeg, 85, 50, 99), minCombo: num(r.minCombo, 0, 0, 99), markup: num(r.markup, 0, 0, 100), bet: num(r.bet, 10, 1, 1000), mode: r.mode === "all" ? "all" : "top", maxCombos: Math.round(num(r.maxCombos, 5, 1, 20)) }; };
-const cbStats = (b) => { const d = b.bets.filter((x) => x.status === "done"); return { bets: d.length, open: b.bets.filter((x) => x.status === "open").length, win: d.length ? Math.round(d.filter((x) => x.win).length / d.length * 1000) / 10 : null, pnl: Math.round(d.reduce((a, x) => a + (x.pnl || 0), 0) * 100) / 100, skipped: b.skips || 0 }; };
+const cbStats = (b) => { const d = b.bets.filter((x) => x.status === "done"); return { bets: d.length, open: b.bets.filter((x) => x.status === "open").length, win: d.length ? Math.round(d.filter((x) => x.win).length / d.length * 1000) / 10 : null, pnl: Math.round(d.reduce((a, x) => a + (x.pnl || 0), 0) * 100) / 100, skipped: b.skips || 0, why: b.why || {} }; };
 app.get("/api/admin/kcombo/bots", users.requireOwner, (_req, res) => res.json({ bots: cbLoad().map((b) => ({ id: b.id, name: b.name, mode: b.mode, on: b.on, rule: b.rule, maxExtra: b.maxExtra, dailyCap: b.dailyCap, stats: cbStats(b), recent: b.bets.slice(-8).reverse() })) }));
 app.post("/api/admin/kcombo/bots", users.requireOwner, wrap(async (req, res) => {
   const b = req.body || {}, L = cbLoad();
@@ -969,6 +969,7 @@ app.post("/api/admin/kcombo/risk", users.requireOwner, wrap(async (req, res) => 
   cbRiskSave(); res.json({ ok: true, risk: rk });
 }));
 let cbBusy = false;
+const why = (bot, k) => { bot.skips = (bot.skips || 0) + 1; bot.why = bot.why || {}; bot.why[k] = (bot.why[k] || 0) + 1; };
 async function cbTick() {
   if (cbBusy) return; cbBusy = true;
   try {
@@ -980,27 +981,28 @@ async function cbTick() {
       for (const c of R.coins) { const d = chartData(c, { trace: false }); if (d && d.market && d.market.yes != null && d.market.no != null) ms[c] = d.market; }
       const first = Object.values(ms)[0]; if (!first) continue;
       const secs = first.secondsLeft, key = Math.round((now / 1000 + secs) / 900) * 900;
-      if (bot.fired[key] || secs > R.kmax * 60 || secs < Math.max(R.kmin * 60, 40)) { if (!bot.fired[key] && secs < Math.max(R.kmin * 60, 40) && secs > 0) { bot.fired[key] = 1; touched = true; } continue; }
+      if (bot.fired[key] || secs > R.kmax * 60 || secs < Math.max(R.kmin * 60, 40)) { if (!bot.fired[key] && secs < Math.max(R.kmin * 60, 40) && secs > 0) { bot.fired[key] = 1; (bot.why || (bot.why = {})).noSetup = ((bot.why || {}).noSetup || 0) + 1; touched = true; } continue; }
       const lg = []; for (const [c, m] of Object.entries(ms)) { const side = m.yes >= m.no ? "yes" : "no", px = side === "yes" ? m.yes : m.no; if (px >= R.minLeg && px <= 99) lg.push({ coin: c, side, px, ticker: m.ticker }); }
       if (lg.length < R.n) continue; lg.sort((a, b) => b.px - a.px);
       const subs = (arr, r) => { const out = []; const rec = (i, cur) => { if (cur.length === r) { out.push(cur.slice()); return; } for (let j = i; j < arr.length; j++) { cur.push(arr[j]); rec(j + 1, cur); cur.pop(); } }; rec(0, []); return out; };
       let combos = (R.mode === "all" ? subs(lg.slice(0, 7), R.n) : [lg.slice(0, R.n)]).map((u) => ({ u, p: u.reduce((a, x) => a * x.px / 100, 1) * 100 })).filter((x) => x.p >= R.minCombo).sort((a, b) => b.p - a.p).slice(0, R.mode === "all" ? R.maxCombos : 1);
-      bot.fired[key] = 1; touched = true; for (const k of Object.keys(bot.fired)) if (Number(k) < key - 7200) delete bot.fired[k];
+      bot.fired[key] = 1; touched = true; let retry = false; for (const k of Object.keys(bot.fired)) if (Number(k) < key - 7200) delete bot.fired[k];
       for (const { u, p } of combos) {
         const legs = u.map((x) => ({ coin: x.coin, side: x.side, px: x.px, ticker: x.ticker }));
         if (bot.mode === "paper") { const c = p * (1 + R.markup / 100) + 1; if (!(c >= 1 && c < 99)) continue; bot.bets.push({ t: now, closeAt: key * 1000, legs, p: Math.round(p * 10) / 10, cost: Math.round((c + strat.feeC(c)) * 100) / 100, stake: R.bet, mode: "paper", status: "open" }); continue; }
         try {
           const rk = cbRisk(), lt = cbLiveToday(), stake = Math.min(R.bet, rk.perBetCap);
-          if (p < rk.minCombo) { bot.skips++; continue; }
-          if (lt.halt) { bot.skips++; continue; }
-          if (lt.open + stake > rk.maxOpen) { bot.skips++; continue; }
-          if ((bot.spent[day] || 0) + stake > bot.dailyCap) { bot.skips++; continue; }
+          if (p < rk.minCombo) { why(bot, "lowChance"); continue; }
+          if (lt.halt) { why(bot, "stoppedForDay"); continue; }
+          if (lt.open + stake > rk.maxOpen) { why(bot, "maxOpen"); continue; }
+          if ((bot.spent[day] || 0) + stake > bot.dailyCap) { why(bot, "dailyCap"); continue; }
           const q = await comboDoQuote(bot.uid, legs.map((l) => ({ coin: l.coin, side: l.side })), stake);
-          if (q.askCents > q.multCents * (1 + bot.maxExtra / 100) || q.cost + (bot.spent[day] || 0) > bot.dailyCap || q.cost + lt.open > rk.maxOpen) { bot.skips++; console.log("COMBO-BOT skip " + JSON.stringify({ bot: bot.name, ask: q.askCents, mult: q.multCents })); continue; }
+          if (q.askCents > q.multCents * (1 + bot.maxExtra / 100) || q.cost + (bot.spent[day] || 0) > bot.dailyCap || q.cost + lt.open > rk.maxOpen) { retry = true; why(bot, "priceTooHigh"); console.log("COMBO-BOT skip " + JSON.stringify({ bot: bot.name, ask: q.askCents, mult: q.multCents, max: bot.maxExtra })); continue; }
           const r = await comboDoBet(bot.uid, q.token); bot.spent[day] = (bot.spent[day] || 0) + r.cost;
           bot.bets.push({ t: now, closeAt: r.closeAt, legs, p: Math.round(p * 10) / 10, cost: r.cost, contracts: r.contracts, askCents: q.askCents, mode: "live", status: "open" }); console.log("COMBO-BOT live " + JSON.stringify({ bot: bot.name, ask: q.askCents, cost: r.cost }));
-        } catch (e) { bot.skips++; console.log("COMBO-BOT live failed " + String(e.message || e).slice(0, 160)); }
+        } catch (e) { retry = true; why(bot, /No market maker/.test(String(e.message)) ? "noQuote" : "error"); console.log("COMBO-BOT live failed " + String(e.message || e).slice(0, 160)); }
       }
+      if (retry) { bot.tries = bot.tries || {}; bot.tries[key] = (bot.tries[key] || 0) + 1; if (bot.tries[key] < 3) delete bot.fired[key]; for (const k of Object.keys(bot.tries)) if (Number(k) < key - 7200) delete bot.tries[k]; }
       if (bot.bets.length > 400) bot.bets = bot.bets.slice(-300); touched = true;
     }
     if (touched) cbSave();
