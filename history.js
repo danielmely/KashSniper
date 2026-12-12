@@ -65,10 +65,11 @@ export async function fetchPythMinutes(fromSec, toSec, symbol) {
   }
   return map;
 }
-export async function fetchBtcMinutes(fromSec, toSec, product = "BTC-USD") {
+export async function fetchBtcMinutes(fromSec, toSec, product = "BTC-USD", stop = null) {
   const map = new Map(); // candle start (sec) -> close
   if (/^(Metal|Commodities)\./.test(product)) return fetchPythMinutes(fromSec, toSec, product);
   for (let a = Math.floor(fromSec / 60) * 60; a < toSec; a += 290 * 60) {
+    if (stop && stop()) { map.cancelled = true; break; } // admin pressed Stop: quit reading prices now
     const b = Math.min(a + 290 * 60, Math.ceil(toSec / 60) * 60);
     const u = "https://api.exchange.coinbase.com/products/" + product + "/candles?granularity=60&start=" + new Date(a * 1000).toISOString() + "&end=" + new Date(b * 1000).toISOString();
     try { const rows = await feeds.getJson(u); for (const r of rows) if (Array.isArray(r) && r[4] > 0) map.set(Number(r[0]), Number(r[4])); } catch (e) { state.warn = "Bitcoin history: " + String(e.message || e).slice(0, 120); }
@@ -207,7 +208,8 @@ export async function run({ days = 60, budgetMs = 40 * 60 * 1000, workersN = 3 }
     // attach Bitcoin prices so the distance-to-target strategies can be tested
     if (next.length) {
       const lo = Math.min(...next.map((s) => s.close)) - B_LEN * 60 - 120, hi = Math.max(...next.map((s) => s.close)) + 60;
-      const map = await fetchBtcMinutes(lo, hi);
+      const map = await fetchBtcMinutes(lo, hi, "BTC-USD", () => ep !== EP[G]);
+      if (map.cancelled) { state.status = "idle"; if (samples.length) save(); return; }
       for (const s of next) if (s.tg > 0) s.b = buildBtc(map, s.close);
       state.btcMarkets = next.filter((s) => s.b).length;
     }
@@ -269,7 +271,7 @@ export async function deepRun(days, perDay = 12) {
     if (asset !== activeAsset) { deep.status = "idle"; return true; }
     if (fresh.length) {
       deep.phase = "Reading Bitcoin prices";
-      const lo = Math.min(...fresh.map((s) => s.close)) - B_LEN * 60 - 120, hi = Math.max(...fresh.map((s) => s.close)) + 60, map = await fetchBtcMinutes(lo, hi);
+      const lo = Math.min(...fresh.map((s) => s.close)) - B_LEN * 60 - 120, hi = Math.max(...fresh.map((s) => s.close)) + 60, map = await fetchBtcMinutes(lo, hi, "BTC-USD", () => ep !== EP[G]);
       for (const s of fresh) s.b = buildBtc(map, s.close);
       const ok = fresh.filter((s) => s.b); samples = mergeKeep(samples, ok); deep.added = ok.length; saveDeep();
     }
@@ -323,7 +325,7 @@ export async function deepRunFor(a, days, perDay = 12, viaKeeper = false) {
     await Promise.all(Array.from({ length: 3 }, worker));
     if (fresh.length) {
       d.phase = "Reading " + COINS[a].label + " prices";
-      const lo = Math.min(...fresh.map((s) => s.close)) - B_LEN * 60 - 120, hi = Math.max(...fresh.map((s) => s.close)) + 60, map = await fetchBtcMinutes(lo, hi, product);
+      const lo = Math.min(...fresh.map((s) => s.close)) - B_LEN * 60 - 120, hi = Math.max(...fresh.map((s) => s.close)) + 60, map = await fetchBtcMinutes(lo, hi, product, () => ep !== EP[G]);
       for (const s of fresh) s.b = buildCoin(map, s.close);
       const ok = fresh.filter((s) => s.b); if (ok.length) addSamples(a, ok); d.added = ok.length; saveDeepFor(a);
     }
@@ -359,7 +361,7 @@ export async function recentFor(a, days = 60, budgetMs = 40 * 60 * 1000) {
   await Promise.all(Array.from({ length: 3 }, worker));
   if (!fresh.length) return 0;
   k.phase = "Reading " + COINS[a].label + " spot prices";
-  const lo = Math.min(...fresh.map((x) => x.close)) - B_LEN * 60 - 120, hi = Math.max(...fresh.map((x) => x.close)) + 60, map = await fetchBtcMinutes(lo, hi, product);
+  const lo = Math.min(...fresh.map((x) => x.close)) - B_LEN * 60 - 120, hi = Math.max(...fresh.map((x) => x.close)) + 60, map = await fetchBtcMinutes(lo, hi, product, () => ep !== EP[G]);
   const ok = fresh.filter((x) => (x.b = buildCoin(map, x.close)));
   if (ok.length) { addSamples(a, ok); saveDeepFor(a); }
   return ok.length;
