@@ -928,7 +928,7 @@ app.post("/api/admin/kcombo/bet", users.requireOwner, wrap(async (req, res) => {
   const send = comboSend(req.uid);
   if (Date.now() > q.exp) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(t)); } catch {} throw new Error("That price timed out. Get a new one."); }
   let done = false, err = "";
-  for (const ep of ["/communications/rfqs/" + encodeURIComponent(t) + "/quotes/" + encodeURIComponent(q.qid) + "/accept", "/communications/quotes/" + encodeURIComponent(q.qid) + "/accept"]) { try { await send("PUT", ep, { accepted_side: "yes" }); done = true; err = ""; break; } catch (e) { err = String(e.message || e).slice(0, 160); } }
+  for (const ep of ["/communications/rfqs/" + encodeURIComponent(t) + "/quotes/" + encodeURIComponent(q.qid) + "/accept", "/communications/quotes/" + encodeURIComponent(q.qid) + "/accept"]) { try { await send("PUT", ep, { accepted_side: "no" }); done = true; err = ""; break; } catch (e) { err = String(e.message || e).slice(0, 160); } }
   const rec = { t: Date.now(), legs: q.legs.map((l) => l.coin + ":" + l.side), closeAt: q.closeAt, cost: Math.round(q.ask * q.contracts * 100) / 100, combo: q.combo, askCents: Math.round(q.ask * 1000) / 10, contracts: q.contracts, ok: done, err };
   console.log("COMBO-BET " + JSON.stringify(rec)); try { fs.appendFileSync(path.join(process.env.DATA_DIR || "./data", "combo-bets.jsonl"), JSON.stringify(rec) + "\n"); } catch {}
   if (!done) throw new Error("Kalshi did not accept: " + err);
@@ -2204,7 +2204,7 @@ async function comboQuoteLog15() {
           if (id) {
             rec.rfq = String(id).slice(0, 12); const seen = new Map();
             for (let i = 0; i < 8; i++) { await sleep(1000); try { const q = await send("GET", "/communications/quotes?rfq_user_filter=self&rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) seen.set(x.id || x.quote_id || JSON.stringify(x), { yes_bid: x.yes_bid_dollars ?? x.yes_bid, no_bid: x.no_bid_dollars ?? x.no_bid }); if (seen.size) break; } catch (e) { rec.quoteErr = short(e, 160); break; } }
-            rec.quotes = [...seen.values()].slice(0, 6); if (rec.quotes.length) { const nb = Math.max(...rec.quotes.map((q) => 1 - Number(q.no_bid || 0))); rec.askYesCents = Math.round(nb * 1000) / 10; }
+            rec.quotes = [...seen.values()].slice(0, 6); if (rec.quotes.length) { const nb = Math.max(...rec.quotes.map((q) => Number(q.no_bid || 0))); rec.askYesCents = nb > 0 ? Math.round((1 - nb) * 1000) / 10 : null; rec.extraPct = nb > 0 && rec.mult ? Math.round(((1 - nb) * 100 / rec.mult - 1) * 1000) / 10 : null; }
             try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch (e) { rec.delErr = short(e, 80); }
           }
         } catch (e) { rec.err = short(e, 260); }
