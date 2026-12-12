@@ -2033,7 +2033,8 @@ if (process.argv[1]?.endsWith("server.js")) {
   const loadHistory = async () => { if (hist.downloadsPaused("crypto")) { setTimeout(loadHistory, 60000); return; } await hist.run(); if (!hist.state.finished) setTimeout(loadHistory, 60000); };
   setTimeout(loadHistory, 3000);
   timingCheck();
-  sports.load(); setTimeout(() => { sports.run(365).catch(() => {}); setInterval(() => { sports.run(365).catch(() => {}); }, 24 * 3600 * 1000); }, 120000);
+  // sports is paused for now; set SPORTS_ON=1 on Railway to bring back its history download
+  if (process.env.SPORTS_ON === "1") { sports.load(); setTimeout(() => { sports.run(365).catch(() => {}); setInterval(() => { sports.run(365).catch(() => {}); }, 24 * 3600 * 1000); }, 120000); }
   hist.loadDeep(); hist.loadRecentBtc(); hist.loadBrti(); setInterval(() => { hist.saveBrti(); if (biasEma !== null) hist.setBtcBias(biasEma); }, 60000); startFeed(); startBrti(); accountLoop(); botLoop(); pastLoop(); crawlLoop(); btcLoop(); btcMarketLoop(); crypto15Loop(); for (const a of ALT) { coinLoop(a); hist.loadDeepFor(a); } seedTrace();
   // Ethereum and Solana get the same history as Bitcoin (60 days of every market + a year sampled), downloaded once and saved in DATA_DIR. After Bitcoin has loaded, one coin at a time
   // (to stay inside Kalshi's rate limit); then every hour the new markets are added, and once a day the new days of the year.
