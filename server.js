@@ -896,7 +896,9 @@ async function comboCollFind(send) {
   if (!pick) throw new Error("Kalshi has no combo for these markets right now.");
   return (comboCollName = pick.collection_ticker || pick.ticker);
 }
+let comboLastQ = 0;
 async function comboDoQuote(uid, legsIn, dollarsIn) {
+  { const gap = comboLastQ + 1500 - Date.now(); comboLastQ = Math.max(Date.now(), comboLastQ) + (gap > 0 ? 1500 : 0); if (gap > 0) await new Promise((r) => setTimeout(r, gap)); }
   const legs = (Array.isArray(legsIn) ? legsIn : []).filter((l) => l && ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(l.coin) && ["yes", "no"].includes(l.side)).slice(0, 6), dollars = Math.max(1, Math.min(50, Number(dollarsIn) || 5));
   if (legs.length < 2 || new Set(legs.map((l) => l.coin)).size !== legs.length) throw new Error("Pick 2 or more different markets.");
   const send = comboSend(uid), coll = await comboCollFind(send), sel = [], mult = []; let minSecs = 9999;
@@ -909,11 +911,11 @@ async function comboDoQuote(uid, legsIn, dollarsIn) {
   const cr = await send("POST", "/multivariate_event_collections/" + encodeURIComponent(coll), { selected_markets: sel, with_market_payload: false });
   const clearRfqs = async () => { for (const [tk, v] of [...comboPending]) if (v.uid === uid) { comboPending.delete(tk); try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(tk)); } catch {} } try { const l = await send("GET", "/communications/rfqs?status=open"); for (const r of l.rfqs || []) { const rid = r.id || r.rfq_id; if (rid) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(rid)); } catch {} } } } catch {} };
   await clearRfqs();
-  let rfq = null, err = ""; for (let round = 0; round < 2 && !rfq; round++) { if (round) await clearRfqs(); for (const body of [{ market_ticker: cr.market_ticker, contracts_fp: contracts.toFixed(2), rest_remainder: false }, { market_ticker: cr.market_ticker, contracts, rest_remainder: false }]) { try { rfq = await send("POST", "/communications/rfqs", body); break; } catch (e) { err = String(e.message || e).slice(0, 160); } } }
+  let rfq = null, err = ""; for (let round = 0; round < 4 && !rfq; round++) { if (round) { if (/429|too_many/i.test(err)) await new Promise((r) => setTimeout(r, 2500 * round)); else await clearRfqs(); } for (const body of [{ market_ticker: cr.market_ticker, contracts_fp: contracts.toFixed(2), rest_remainder: false }, { market_ticker: cr.market_ticker, contracts, rest_remainder: false }]) { try { rfq = await send("POST", "/communications/rfqs", body); break; } catch (e) { err = String(e.message || e).slice(0, 160); } } }
   const id = rfq && (rfq.id || rfq.rfq_id || (rfq.rfq && rfq.rfq.id)); if (!id) throw new Error("Kalshi would not take the price request. " + err);
   let best = null;
   for (let i = 0; i < 8 && !best; i++) {
-    await new Promise((r) => setTimeout(r, 1000));
+    await new Promise((r) => setTimeout(r, 1500));
     try { const q = await send("GET", "/communications/quotes?rfq_user_filter=self&rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) { const nb = Number(x.no_bid_dollars ?? x.no_bid), qid = x.id || x.quote_id; if (qid && Number.isFinite(nb) && nb > 0 && nb < 1 && (!best || 1 - nb < best.ask)) best = { qid, ask: 1 - nb }; } } catch {}
   }
   if (!best) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch {} throw new Error("No market maker priced it. Try again in a moment."); }
