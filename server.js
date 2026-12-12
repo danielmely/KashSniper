@@ -50,7 +50,7 @@ let live = { ts: 0, markets: [], done: false, err: null };
 let cryptoSeries = [], seriesAt = 0;
 async function crawlOnce() {
   cryptoSeries = [hist.activeSeries()]; // only the token we are working with
-  const all = []; let i = 0, fails = 0;
+  const all = []; let i = 0, fails = 0, lastE = "";
   const worker = async () => {
     while (i < cryptoSeries.length) {
       const t = cryptoSeries[i++];
@@ -60,11 +60,11 @@ async function crawlOnce() {
         const j = await getJson(u.toString());
         for (const ev of j.events || []) ev.category = hist.CATEGORY;
         all.push(...flatten(j.events || []));
-      } catch { fails++; }
+      } catch (e) { fails++; lastE = String((e && e.message) || e).slice(0, 120); }
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
-  if (!all.length && fails) throw new Error("Kalshi unreachable (" + fails + " series failed)");
+  if (!all.length && fails) throw new Error("Kalshi unreachable (" + fails + " series failed: " + lastE + ")");
   live = { ts: Date.now(), markets: all, done: true, err: null };
 }
 async function crawlLoop() {
@@ -2045,7 +2045,7 @@ if (process.argv[1]?.endsWith("server.js")) {
   setInterval(() => { for (const c of lives.values()) c.tick().catch(() => {}); }, 15000);
   setTimeout(() => { streakTick().catch(() => {}); setInterval(() => streakTick().catch(() => {}), 30000); }, 20000); // keep the newest 15-minute results fresh (for streak bets) and send streak alerts
   setInterval(() => { for (const c of lives.values()) c.warm().catch(() => {}); }, 5000); // armed accounts: keep balance/open money fresh in memory and the Kalshi connection warm // finish "end session" requests once the open trade has settled
-  const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); keeper(); setInterval(keeper, 3600000); };
+  const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); setTimeout(keeper, 15 * 60000); setInterval(keeper, 3 * 3600000); };
   setTimeout(startKeeper, 20000);
   setTimeout(alertLoop, 30000);
   { const cl = ["BTC", ...ALT].filter((c) => hist.COINS[c] && /^[A-Z]+-USD$/.test(hist.COINS[c].product || "")); screener.start({ products: Object.fromEntries(cl.map((c) => [c, hist.COINS[c].product])), series: Object.fromEntries(cl.map((c) => [c, hist.COINS[c].series])), samples: (c) => hist.samplesFor(c), notify: (sg) => ownerTg(screener.message(sg)) }); }
