@@ -872,11 +872,11 @@ async function comboCollFind(send) {
 app.post("/api/admin/kcombo/quote", users.requireOwner, wrap(async (req, res) => {
   const b = req.body || {}, legs = (Array.isArray(b.legs) ? b.legs : []).filter((l) => l && ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(l.coin) && ["yes", "no"].includes(l.side)).slice(0, 6), dollars = Math.max(1, Math.min(50, Number(b.dollars) || 5));
   if (legs.length < 2 || new Set(legs.map((l) => l.coin)).size !== legs.length) throw new Error("Pick 2 or more different markets.");
-  const send = comboSend(req.uid), coll = await comboCollFind(send), sel = [], mult = [];
+  const send = comboSend(req.uid), coll = await comboCollFind(send), sel = [], mult = []; let minSecs = 9999;
   for (const l of legs) {
     const d = chartData(l.coin, { trace: false }), m = d && d.market; if (!m || !(m.secondsLeft >= 45)) throw new Error(l.coin + " closes too soon to bet.");
     const px = l.side === "yes" ? m.yes : m.no; if (px == null) throw new Error(l.coin + " has no price right now.");
-    mult.push(px / 100); const mk = (await send("GET", "/markets/" + encodeURIComponent(m.ticker))).market || {}; sel.push({ market_ticker: m.ticker, event_ticker: mk.event_ticker, side: l.side });
+    minSecs = Math.min(minSecs, m.secondsLeft); mult.push(px / 100); const mk = (await send("GET", "/markets/" + encodeURIComponent(m.ticker))).market || {}; sel.push({ market_ticker: m.ticker, event_ticker: mk.event_ticker, side: l.side });
   }
   const multP = mult.reduce((a, x) => a * x, 1), contracts = Math.max(1, Math.floor(dollars / Math.max(0.05, multP)));
   const cr = await send("POST", "/multivariate_event_collections/" + encodeURIComponent(coll), { selected_markets: sel, with_market_payload: false });
@@ -889,7 +889,7 @@ app.post("/api/admin/kcombo/quote", users.requireOwner, wrap(async (req, res) =>
   }
   if (!best) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch {} throw new Error("No market maker priced it. Try again in a moment."); }
   const cost = Math.round(best.ask * contracts * 100) / 100, token = String(id);
-  comboPending.set(token, { uid: req.uid, qid: best.qid, ask: best.ask, contracts, legs, combo: cr.market_ticker, exp: Date.now() + 20000 });
+  comboPending.set(token, { uid: req.uid, qid: best.qid, ask: best.ask, contracts, legs, combo: cr.market_ticker, exp: Date.now() + 20000, closeAt: Date.now() + minSecs * 1000 });
   res.json({ token, askCents: Math.round(best.ask * 1000) / 10, multCents: Math.round(multP * 1000) / 10, extraPct: Math.round((best.ask / multP - 1) * 1000) / 10, contracts, cost, payout: contracts, secs: 20 });
 }));
 app.post("/api/admin/kcombo/bet", users.requireOwner, wrap(async (req, res) => {
@@ -899,11 +899,12 @@ app.post("/api/admin/kcombo/bet", users.requireOwner, wrap(async (req, res) => {
   if (Date.now() > q.exp) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(t)); } catch {} throw new Error("That price timed out. Get a new one."); }
   let done = false, err = "";
   for (const ep of ["/communications/rfqs/" + encodeURIComponent(t) + "/quotes/" + encodeURIComponent(q.qid) + "/accept", "/communications/quotes/" + encodeURIComponent(q.qid) + "/accept"]) { try { await send("PUT", ep, { accepted_side: "yes" }); done = true; err = ""; break; } catch (e) { err = String(e.message || e).slice(0, 160); } }
-  const rec = { t: Date.now(), legs: q.legs.map((l) => l.coin + ":" + l.side), combo: q.combo, askCents: Math.round(q.ask * 1000) / 10, contracts: q.contracts, ok: done, err };
+  const rec = { t: Date.now(), legs: q.legs.map((l) => l.coin + ":" + l.side), closeAt: q.closeAt, cost: Math.round(q.ask * q.contracts * 100) / 100, combo: q.combo, askCents: Math.round(q.ask * 1000) / 10, contracts: q.contracts, ok: done, err };
   console.log("COMBO-BET " + JSON.stringify(rec)); try { fs.appendFileSync(path.join(process.env.DATA_DIR || "./data", "combo-bets.jsonl"), JSON.stringify(rec) + "\n"); } catch {}
   if (!done) throw new Error("Kalshi did not accept: " + err);
-  res.json({ ok: true, contracts: q.contracts, cost: Math.round(q.ask * q.contracts * 100) / 100, combo: q.combo });
+  res.json({ ok: true, contracts: q.contracts, cost: Math.round(q.ask * q.contracts * 100) / 100, combo: q.combo, closeAt: q.closeAt, legs: rec.legs });
 }));
+app.get("/api/admin/kcombo/bets", users.requireOwner, (_req, res) => { let out = []; try { out = fs.readFileSync(path.join(process.env.DATA_DIR || "./data", "combo-bets.jsonl"), "utf8").split("\n").filter(Boolean).map((x) => JSON.parse(x)).filter((r) => r.ok && r.closeAt > Date.now()); } catch {} res.json({ bets: out.slice(-20) }); });
 app.get("/api/live/estimate", users.requireUser, wrap(async (req, res) => { // combined estimate for the chosen bots: what their past trades would have made per day if every bet were the live per-bet amount
   const ids = String(req.query.ids || "").split(",").filter((id) => id && followable(req.uid, id)).slice(0, 10), amt = Math.min(1e6, Math.max(1, Number(req.query.amt) || 5)), days = 30, from = Date.now() - days * 86400000;
   const et = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
