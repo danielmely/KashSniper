@@ -885,7 +885,7 @@ app.post("/api/admin/kcombo/quote", users.requireOwner, wrap(async (req, res) =>
   let best = null;
   for (let i = 0; i < 8 && !best; i++) {
     await new Promise((r) => setTimeout(r, 1000));
-    try { const q = await send("GET", "/communications/quotes?rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) { const nb = Number(x.no_bid_dollars ?? x.no_bid), qid = x.id || x.quote_id; if (qid && Number.isFinite(nb) && nb > 0 && nb < 1 && (!best || 1 - nb < best.ask)) best = { qid, ask: 1 - nb }; } } catch {}
+    try { const q = await send("GET", "/communications/quotes?rfq_user_filter=self&rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) { const nb = Number(x.no_bid_dollars ?? x.no_bid), qid = x.id || x.quote_id; if (qid && Number.isFinite(nb) && nb > 0 && nb < 1 && (!best || 1 - nb < best.ask)) best = { qid, ask: 1 - nb }; } } catch {}
   }
   if (!best) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch {} throw new Error("No market maker priced it. Try again in a moment."); }
   const cost = Math.round(best.ask * contracts * 100) / 100, token = String(id);
@@ -2172,7 +2172,7 @@ async function comboQuoteLog15() {
           const id = rfq && (rfq.id || rfq.rfq_id || (rfq.rfq && rfq.rfq.id));
           if (id) {
             rec.rfq = String(id).slice(0, 12); const seen = new Map();
-            for (let i = 0; i < 8; i++) { await sleep(1000); try { const q = await send("GET", "/communications/quotes?rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) seen.set(x.id || x.quote_id || JSON.stringify(x), { yes_bid: x.yes_bid_dollars ?? x.yes_bid, no_bid: x.no_bid_dollars ?? x.no_bid }); if (seen.size) break; } catch (e) { rec.quoteErr = short(e, 160); break; } }
+            for (let i = 0; i < 8; i++) { await sleep(1000); try { const q = await send("GET", "/communications/quotes?rfq_user_filter=self&rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) seen.set(x.id || x.quote_id || JSON.stringify(x), { yes_bid: x.yes_bid_dollars ?? x.yes_bid, no_bid: x.no_bid_dollars ?? x.no_bid }); if (seen.size) break; } catch (e) { rec.quoteErr = short(e, 160); break; } }
             rec.quotes = [...seen.values()].slice(0, 6); if (rec.quotes.length) { const nb = Math.max(...rec.quotes.map((q) => 1 - Number(q.no_bid || 0))); rec.askYesCents = Math.round(nb * 1000) / 10; }
             try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch (e) { rec.delErr = short(e, 80); }
           }
