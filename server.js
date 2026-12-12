@@ -171,6 +171,24 @@ app.get("/api/admin/kcombo", users.requireOwner, (req, res) => {
   const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null), prod = (arr, d) => (d ? Math.round(arr.reduce((a, x) => a * (x / d), 1) * 1000) / 10 : null);
   res.json({ legs: legs.map((l) => l.join(":")), k, n, joint: pct(hit, n), indep: prod(w, n), near: { n: np, joint: pct(hitP, np), indep: prod(wp, np) } });
 });
+// Back test for a market combo (admin): buy the combo at the multiplied price k minutes before close in every past market where the chosen coins all closed together, hold to the end.
+// markup = extra % on the multiplied price (a stand-in for the market makers' margin); the fee uses the same formula as one contract at the combined price. near=1 keeps only markets priced within 8¢ of px (live prices).
+app.get("/api/admin/kcombo/test", users.requireOwner, (req, res) => {
+  const legs = String(req.query.legs || "").split(",").map((x) => x.split(":")).filter((x) => ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(x[0]) && ["yes", "no"].includes(x[1])).slice(0, 6);
+  if (legs.length < 2 || new Set(legs.map((l) => l[0])).size !== legs.length) return res.status(400).json({ error: "Pick 2 or more different markets." });
+  const k = Math.max(1, Math.min(14, Math.round(Number(req.query.k)) || 7)), markup = Math.max(0, Math.min(200, Number(req.query.markup) || 0)), bet = Math.max(1, Math.min(100000, Number(req.query.bet) || 10)), near = req.query.near === "1", px = String(req.query.px || "").split(",").map(Number);
+  const maps = legs.map(([c]) => { const m = new Map(); for (const s of samplesWith(c) || []) m.set(s.close, s); return m; }), rows = [];
+  for (const [close, s0] of maps[0]) {
+    const ss = [s0]; let ok = true; for (let i = 1; i < legs.length; i++) { const s = maps[i].get(close); if (!s) { ok = false; break; } ss.push(s); } if (!ok) continue;
+    const pr = ss.map((s, i) => { const y = s.p[k]; return y == null || y === hist.MISSING || y <= 0 || y >= 100 ? null : legs[i][1] === "yes" ? y : 100 - y; }); if (pr.some((p) => p == null)) continue;
+    if (near && !pr.every((p, i) => !Number.isFinite(px[i]) || Math.abs(p - px[i]) <= 8)) continue;
+    rows.push({ close, p: pr.reduce((a, x) => a * (x / 100), 1) * 100, win: ss.every((s, i) => (legs[i][1] === "yes" ? s.won : !s.won)) });
+  }
+  const nowS = Date.now() / 1000, one = (days, mk) => { let n = 0, w = 0, usd = 0, cs = 0; for (const r of rows) { if (r.close < nowS - days * 86400) continue; const c = r.p * (1 + mk / 100) + 1; if (!(c >= 1 && c < 99)) continue; const cost = c + strat.feeC(c); n++; cs += c; if (r.win) w++; usd += bet * (((r.win ? 100 : 0) - cost) / cost); } return { n, win: n ? Math.round((w / n) * 1000) / 10 : null, avgPrice: n ? Math.round((cs / n) * 10) / 10 : null, usd: Math.round(usd * 100) / 100, roi: n ? Math.round((usd / (n * bet)) * 1000) / 10 : null }; };
+  const wins = [30, 90, 180, 365].map((d) => ({ days: d, ...one(d, markup) }));
+  let be = null; for (let m = 0; m <= 60; m += 0.5) { if (one(365, m).usd >= 0) be = m; else break; }
+  res.json({ legs: legs.map((l) => l.join(":")), k, markup, bet, near, markets: rows.length, wins, breakEvenMarkup: wins[3].n && one(365, 0).usd >= 0 ? be : null });
+});
 app.get("/api/crypto15", (req, res) => res.json({ ...c15, feeds: Object.fromEntries(Object.entries(feedsC).map(([k, f]) => [k, { spot: f.spot, vol: f.vol, spotAgoMs: f.ts ? Date.now() - f.ts : null, market: f.mk ? { ticker: f.mk.ticker, yesAsk: f.mk.yesAsk, noAsk: f.mk.noAsk, target: f.mk.target } : null }])) }));
 async function btcMarketLoop() {
   for (;;) {
