@@ -2067,3 +2067,45 @@ async function scalpSweep14() {
   console.log("SCALP-DONE");
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "scalp-v14.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} scalpSweep14().catch((e) => console.log("SCALP failed " + e.message)); }, 100000); if (t.unref) t.unref(); }
+
+// Combo quote logger (admin, never accepts a quote): every few minutes, asks Kalshi's market makers for a price on a two-leg combo of the two likeliest 15-minute outcomes,
+// then logs what they offered next to the legs' prices multiplied. Result: the real extra charge on combos and how often anyone answers. Logged as COMBO-COLL / COMBO-QUOTE.
+async function comboQuoteLog15() {
+  const own = users.allUserIds().find((u) => users.isOwner(u)); const key = own && users.getKalshiKey(own); if (!key) { console.log("COMBO-QUOTE no owner Kalshi key"); return; }
+  const send = (m, p, b) => kalshiSend(m, p, b, { id: key.id, pem: key.pem }), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), short = (x, n = 300) => String(x && x.message ? x.message : typeof x === "string" ? x : JSON.stringify(x)).slice(0, n);
+  let coll = null;
+  try {
+    const j = await send("GET", "/multivariate_event_collections?limit=200"), list = j.multivariate_contracts || j.collections || j.multivariate_event_collections || [];
+    console.log("COMBO-COLL " + JSON.stringify({ keys: Object.keys(j), n: list.length, tickers: list.map((c) => c.collection_ticker || c.ticker).slice(0, 25) }));
+    for (const c of list) { const t = JSON.stringify(c); if (/15M/.test(t) && /(KXBTC|KXSOL|KXETH)/.test(t)) { coll = c.collection_ticker || c.ticker; console.log("COMBO-COLL pick " + coll + " " + t.slice(0, 700)); break; } }
+    if (!coll && list[0]) console.log("COMBO-COLL sample " + JSON.stringify(list[0]).slice(0, 700));
+  } catch (e) { console.log("COMBO-COLL failed " + short(e)); }
+  if (!coll) { console.log("COMBO-QUOTE stopped: no collection with 15-minute crypto markets found"); return; }
+  let day = new Date().toDateString(), today = 0;
+  for (;;) {
+    try {
+      if (new Date().toDateString() !== day) { day = new Date().toDateString(); today = 0; }
+      if (today >= 300) { await sleep(600000); continue; }
+      const legs = ["BTC", "ETH", "SOL", "XRP", "DOGE"].map((c) => { const d = chartData(c, { trace: false }), m = d && d.market; if (!m || !(m.secondsLeft >= 360) || m.yes == null || m.no == null) return null; const side = m.yes >= m.no ? "yes" : "no"; return { coin: c, ticker: m.ticker, side, px: side === "yes" ? m.yes : m.no, secs: m.secondsLeft }; }).filter((x) => x && x.px >= 80).sort((a, b) => b.px - a.px).slice(0, 2);
+      if (legs.length === 2) {
+        today++; const rec = { t: Date.now(), legs: legs.map((l) => l.coin + ":" + l.side + "@" + l.px), mult: Math.round(((legs[0].px * legs[1].px) / 100) * 10) / 10, secs: Math.min(legs[0].secs, legs[1].secs) };
+        try {
+          const sel = []; for (const l of legs) { const mk = ((await send("GET", "/markets/" + encodeURIComponent(l.ticker))).market || {}); sel.push({ market_ticker: l.ticker, event_ticker: mk.event_ticker, side: l.side }); }
+          const cr = await send("POST", "/multivariate_event_collections/" + encodeURIComponent(coll), { selected_markets: sel, with_market_payload: false }); rec.combo = cr.market_ticker;
+          let rfq = null; const tries = [{ market_ticker: cr.market_ticker, contracts_fp: "5.00", rest_remainder: false }, { market_ticker: cr.market_ticker, contracts: 5, rest_remainder: false }];
+          for (const body of tries) { try { rfq = await send("POST", "/communications/rfqs", body); rec.rfqBody = Object.keys(body).join(","); break; } catch (e) { rec.rfqErr = short(e, 200); } }
+          const id = rfq && (rfq.id || rfq.rfq_id || (rfq.rfq && rfq.rfq.id));
+          if (id) {
+            rec.rfq = String(id).slice(0, 12); const seen = new Map();
+            for (let i = 0; i < 8; i++) { await sleep(1000); try { const q = await send("GET", "/communications/quotes?rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) seen.set(x.id || x.quote_id || JSON.stringify(x), { yes_bid: x.yes_bid_dollars ?? x.yes_bid, no_bid: x.no_bid_dollars ?? x.no_bid }); if (seen.size) break; } catch (e) { rec.quoteErr = short(e, 160); break; } }
+            rec.quotes = [...seen.values()].slice(0, 6); if (rec.quotes.length) { const nb = Math.max(...rec.quotes.map((q) => 1 - Number(q.no_bid || 0))); rec.askYesCents = Math.round(nb * 1000) / 10; }
+            try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch (e) { rec.delErr = short(e, 80); }
+          }
+        } catch (e) { rec.err = short(e, 260); }
+        console.log("COMBO-QUOTE " + JSON.stringify(rec));
+      }
+    } catch (e) { console.log("COMBO-QUOTE loop error " + short(e)); }
+    await sleep(180000);
+  }
+}
+{ const t = setTimeout(() => { comboQuoteLog15().catch((e) => console.log("COMBO-QUOTE failed " + String(e.message || e).slice(0, 200))); }, 150000); if (t.unref) t.unref(); }
