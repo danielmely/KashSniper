@@ -153,6 +153,24 @@ function chartData(coin, { trace = true, since = 65 * 60000 } = {}) {
 }
 app.get("/api/charts", (_req, res) => res.json({ now: Date.now(), coins: Object.fromEntries(Object.keys(CHART_COINS).map((c) => [c, chartData(c, { since: 16 * 60000 })])) }));
 app.get("/api/charts/:coin", (req, res) => { const c = String(req.params.coin).toUpperCase(); if (!CHART_COINS[c]) return res.status(404).json({ error: "Unknown coin." }); res.json(chartData(c, { trace: req.query.trace !== "0" })); });
+// Kalshi-style market combo (admin): for chosen legs (coin:side), how often did every leg win together in history, versus if they were independent?
+// Markets of different coins close at the same moment, so they line up by close time. Optional px = each leg's live price (cents): then only past markets priced within 8¢ of it count.
+app.get("/api/admin/kcombo", users.requireOwner, (req, res) => {
+  const legs = String(req.query.legs || "").split(",").map((x) => x.split(":")).filter((x) => ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(x[0]) && ["yes", "no"].includes(x[1])).slice(0, 6);
+  if (legs.length < 2 || new Set(legs.map((l) => l[0])).size !== legs.length) return res.status(400).json({ error: "Pick 2 or more different markets." });
+  const k = Math.max(1, Math.min(14, Math.round(Number(req.query.k)) || 7)), px = String(req.query.px || "").split(",").map(Number), TOL = 8;
+  const maps = legs.map(([c]) => { const m = new Map(); for (const s of samplesWith(c) || []) m.set(s.close, s); return m; });
+  let n = 0, hit = 0, np = 0, hitP = 0; const w = legs.map(() => 0), wp = legs.map(() => 0);
+  for (const [close, s0] of maps[0]) {
+    const ss = [s0]; let ok = true; for (let i = 1; i < legs.length; i++) { const s = maps[i].get(close); if (!s) { ok = false; break; } ss.push(s); } if (!ok) continue;
+    const won = ss.map((s, i) => (legs[i][1] === "yes" ? s.won : !s.won)), all = won.every(Boolean);
+    n++; if (all) hit++; won.forEach((x, i) => { if (x) w[i]++; });
+    const pr = ss.map((s, i) => { const y = s.p[k]; return y == null || y === hist.MISSING || y <= 0 || y >= 100 ? null : legs[i][1] === "yes" ? y : 100 - y; });
+    if (pr.every((p, i) => p != null && (!Number.isFinite(px[i]) || Math.abs(p - px[i]) <= TOL))) { np++; if (all) hitP++; won.forEach((x, i) => { if (x) wp[i]++; }); }
+  }
+  const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : null), prod = (arr, d) => (d ? Math.round(arr.reduce((a, x) => a * (x / d), 1) * 1000) / 10 : null);
+  res.json({ legs: legs.map((l) => l.join(":")), k, n, joint: pct(hit, n), indep: prod(w, n), near: { n: np, joint: pct(hitP, np), indep: prod(wp, np) } });
+});
 app.get("/api/crypto15", (req, res) => res.json({ ...c15, feeds: Object.fromEntries(Object.entries(feedsC).map(([k, f]) => [k, { spot: f.spot, vol: f.vol, spotAgoMs: f.ts ? Date.now() - f.ts : null, market: f.mk ? { ticker: f.mk.ticker, yesAsk: f.mk.yesAsk, noAsk: f.mk.noAsk, target: f.mk.target } : null }])) }));
 async function btcMarketLoop() {
   for (;;) {
