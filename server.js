@@ -2109,3 +2109,29 @@ async function comboQuoteLog15() {
   }
 }
 { const t = setTimeout(() => { comboQuoteLog15().catch((e) => console.log("COMBO-QUOTE failed " + String(e.message || e).slice(0, 200))); }, 150000); if (t.unref) t.unref(); }
+
+// Congruent-trend hold sweep: enter only when 1, 2 or 3 trend signals agree AND the side costs 70-90¢ (or 80-95¢), then hold to the end (no take-profit, no stop).
+// Same three-window check as the other sweeps. Logged as HOLD rows.
+async function holdSweep15() {
+  const t0 = Date.now(), DAY = 86400000, coins = ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"], base = ["trend", "adx", "macd", "macross", "breakout", "struct", "rsi"].filter((k) => KINDS[k] && DEF[k]), cands = [], bands = [[70, 90], [80, 95]];
+  const subs = []; for (let i = 0; i < base.length; i++) { subs.push([base[i]]); for (let j = i + 1; j < base.length; j++) { subs.push([base[i], base[j]]); for (let l = j + 1; l < base.length; l++) subs.push([base[i], base[j], base[l]]); } }
+  for (const coin of coins) for (const ks of subs) for (const [lo, hi] of bands) for (const m of [3, 4, 5, 6, 8, 10]) cands.push({ coin, ks, lo, hi, m });
+  const run = (smp, x, days, endAgo) => { const kp = Object.fromEntries(x.ks.map((k) => [k, { ...DEF[k], lo: x.lo, hi: x.hi }])), o = { coin: x.coin, minutes: [x.m], sides: "both", kp, days, now: Date.now() - (endAgo || 0) * DAY, amount: 10000, sizeMode: "fixed", fixed: 5, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0 }; if (x.ks.length === 1) o.kinds = x.ks; else { o.kinds = []; o.combo = { on: true, kinds: x.ks }; } const b = backtest(smp, o); return { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), entry: b.avgEntry == null ? null : Math.round(b.avgEntry * 10) / 10 }; };
+  const cache = {}, rows = [], agg = {}; let done = 0, capped = false;
+  for (const x of cands) {
+    if (Date.now() - t0 > 13 * 60000) { capped = true; break; }
+    try {
+      const smp = cache[x.coin] || (cache[x.coin] = samplesWith(x.coin)), a = run(smp, x, 365);
+      const g = (agg[x.ks.length + "k " + x.lo + "-" + x.hi] ||= { tested: 0, enough: 0, pos: 0, usd: 0, risked: 0 }); g.tested++;
+      if (a.n >= 100) { g.enough++; g.usd += a.usd; g.risked += a.n * 5; if (a.usd > 0) g.pos++; }
+      if (a.n >= 100 && a.usd > 0) { const b = run(smp, x, 180), o2 = run(smp, x, 182, 182); if (b.usd > 0 && o2.usd > 0 && b.n >= 40 && o2.n >= 40) rows.push({ name: x.ks.join("+") + " " + x.lo + "-" + x.hi + "¢ " + x.m + "m", coin: x.coin, d365: a, d180: b, older: o2, worst: Math.min(b.usd, o2.usd) }); }
+    } catch {}
+    done++; if (done % 3 === 0) await new Promise((r) => setImmediate(r));
+  }
+  rows.sort((p, q) => q.worst - p.worst);
+  console.log("HOLD " + JSON.stringify({ tested: done, of: cands.length, capped, secs: Math.round((Date.now() - t0) / 1000), holdsAll: rows.length }));
+  console.log("HOLD-AGG " + JSON.stringify(Object.fromEntries(Object.entries(agg).map(([k, g]) => [k, { tested: g.tested, enough: g.enough, posYear: g.pos, roiPct: g.risked ? Math.round((g.usd / g.risked) * 1000) / 10 : null }]))));
+  for (const r of rows.slice(0, 20)) console.log("HOLD-ROW " + JSON.stringify(r));
+  console.log("HOLD-DONE");
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "hold-v15.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} holdSweep15().catch((e) => console.log("HOLD failed " + e.message)); }, 110000); if (t.unref) t.unref(); }
