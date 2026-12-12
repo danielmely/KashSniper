@@ -2023,3 +2023,29 @@ async function longshotSweep13() {
   console.log("LS-SWEEP-DONE");
 }
 { const flag = path.join(process.env.DATA_DIR || "./data", "ls-sweep-v13.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} longshotSweep13().catch((e) => console.log("LS-SWEEP failed " + e.message)); }, 100000); if (t.unref) t.unref(); }
+
+// Trend scalp sweep: enter only when several trend signals agree on a side ("congruency"), then sell after a small gain (take profit) instead of holding to the end,
+// optionally with a stop. Tests singles vs 2- and 3-signal agreement, on all six coins, and checks the year, the last 180 days and the older half. Logged as SCALP rows.
+async function scalpSweep14() {
+  const t0 = Date.now(), DAY = 86400000, coins = ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"], base = ["trend", "adx", "macd", "macross", "breakout", "struct", "rsi"].filter((k) => KINDS[k] && DEF[k]), cands = [];
+  const subs = []; for (let i = 0; i < base.length; i++) { subs.push([base[i]]); for (let j = i + 1; j < base.length; j++) { subs.push([base[i], base[j]]); for (let l = j + 1; l < base.length; l++) subs.push([base[i], base[j], base[l]]); } }
+  for (const coin of coins) for (const ks of subs) for (const tp of [3, 5, 8]) for (const sl of [0, 10]) for (const m of [5, 8, 11]) cands.push({ coin, ks, tp, sl, m });
+  const run = (smp, x, days, endAgo) => { const o = { coin: x.coin, minutes: [x.m], sides: "both", tp: x.tp, sl: x.sl, days, now: Date.now() - (endAgo || 0) * DAY, amount: 10000, sizeMode: "fixed", fixed: 5, tpAbs: 0, flip: 0, dayStop: 0, ddStop: 0, lossUsd: 0, profitUsd: 0 }; if (x.ks.length === 1) { o.kinds = x.ks; o.kp = { [x.ks[0]]: { ...DEF[x.ks[0]] } }; } else { o.kinds = []; o.combo = { on: true, kinds: x.ks }; o.kp = Object.fromEntries(x.ks.map((k) => [k, { ...DEF[k] }])); } const b = backtest(smp, o); return { n: b.trades, win: Math.round((b.winRate || 0) * 1000) / 10, usd: Math.round(b.pnl), entry: b.avgEntry == null ? null : Math.round(b.avgEntry * 10) / 10 }; };
+  const cache = {}, rows = [], agg = {}; let done = 0, capped = false;
+  for (const x of cands) {
+    if (Date.now() - t0 > 13 * 60000) { capped = true; break; }
+    try {
+      const smp = cache[x.coin] || (cache[x.coin] = samplesWith(x.coin)), a = run(smp, x, 365);
+      const g = (agg[x.ks.length + "k tp" + x.tp] ||= { tested: 0, enough: 0, pos: 0, usd: 0, risked: 0 }); g.tested++;
+      if (a.n >= 100) { g.enough++; g.usd += a.usd; g.risked += a.n * 5; if (a.usd > 0) g.pos++; }
+      if (a.n >= 100 && a.usd > 0) { const b = run(smp, x, 180), o2 = run(smp, x, 182, 182); if (b.usd > 0 && o2.usd > 0 && b.n >= 40 && o2.n >= 40) rows.push({ name: x.ks.join("+") + " tp" + x.tp + (x.sl ? " sl" + x.sl : "") + " " + x.m + "m", coin: x.coin, d365: a, d180: b, older: o2, worst: Math.min(b.usd, o2.usd) }); }
+    } catch {}
+    done++; if (done % 3 === 0) await new Promise((r) => setImmediate(r));
+  }
+  rows.sort((p, q) => q.worst - p.worst);
+  console.log("SCALP " + JSON.stringify({ tested: done, of: cands.length, capped, secs: Math.round((Date.now() - t0) / 1000), holdsAll: rows.length }));
+  console.log("SCALP-AGG " + JSON.stringify(Object.fromEntries(Object.entries(agg).map(([k, g]) => [k, { tested: g.tested, enough: g.enough, posYear: g.pos, roiPct: g.risked ? Math.round((g.usd / g.risked) * 1000) / 10 : null }]))));
+  for (const r of rows.slice(0, 20)) console.log("SCALP-ROW " + JSON.stringify(r));
+  console.log("SCALP-DONE");
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "scalp-v14.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} scalpSweep14().catch((e) => console.log("SCALP failed " + e.message)); }, 100000); if (t.unref) t.unref(); }
