@@ -907,7 +907,9 @@ app.post("/api/admin/kcombo/quote", users.requireOwner, wrap(async (req, res) =>
   }
   const multP = mult.reduce((a, x) => a * x, 1), contracts = Math.max(1, Math.floor(dollars / Math.max(0.05, multP)));
   const cr = await send("POST", "/multivariate_event_collections/" + encodeURIComponent(coll), { selected_markets: sel, with_market_payload: false });
-  let rfq = null, err = ""; for (const body of [{ market_ticker: cr.market_ticker, contracts_fp: contracts.toFixed(2), rest_remainder: false }, { market_ticker: cr.market_ticker, contracts, rest_remainder: false }]) { try { rfq = await send("POST", "/communications/rfqs", body); break; } catch (e) { err = String(e.message || e).slice(0, 160); } }
+  const clearRfqs = async () => { for (const [tk, v] of [...comboPending]) if (v.uid === req.uid) { comboPending.delete(tk); try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(tk)); } catch {} } try { const l = await send("GET", "/communications/rfqs?status=open"); for (const r of l.rfqs || []) { const rid = r.id || r.rfq_id; if (rid) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(rid)); } catch {} } } } catch {} };
+  await clearRfqs();
+  let rfq = null, err = ""; for (let round = 0; round < 2 && !rfq; round++) { if (round) await clearRfqs(); for (const body of [{ market_ticker: cr.market_ticker, contracts_fp: contracts.toFixed(2), rest_remainder: false }, { market_ticker: cr.market_ticker, contracts, rest_remainder: false }]) { try { rfq = await send("POST", "/communications/rfqs", body); break; } catch (e) { err = String(e.message || e).slice(0, 160); } } }
   const id = rfq && (rfq.id || rfq.rfq_id || (rfq.rfq && rfq.rfq.id)); if (!id) throw new Error("Kalshi would not take the price request. " + err);
   let best = null;
   for (let i = 0; i < 8 && !best; i++) {
@@ -917,6 +919,7 @@ app.post("/api/admin/kcombo/quote", users.requireOwner, wrap(async (req, res) =>
   if (!best) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch {} throw new Error("No market maker priced it. Try again in a moment."); }
   const cost = Math.round(best.ask * contracts * 100) / 100, token = String(id);
   comboPending.set(token, { uid: req.uid, qid: best.qid, ask: best.ask, contracts, legs, combo: cr.market_ticker, exp: Date.now() + 20000, closeAt: Date.now() + minSecs * 1000 });
+  setTimeout(async () => { if (comboPending.has(token)) { comboPending.delete(token); try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(token)); } catch {} } }, 23000);
   res.json({ token, askCents: Math.round(best.ask * 1000) / 10, multCents: Math.round(multP * 1000) / 10, extraPct: Math.round((best.ask / multP - 1) * 1000) / 10, contracts, cost, payout: contracts, secs: 20 });
 }));
 app.post("/api/admin/kcombo/bet", users.requireOwner, wrap(async (req, res) => {
