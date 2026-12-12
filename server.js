@@ -963,6 +963,84 @@ app.post("/api/admin/kcombo/bots", users.requireOwner, wrap(async (req, res) => 
   } else { const i = L.findIndex((x) => x.id === b.id); if (i < 0) throw new Error("No such bot."); if (b.action === "toggle") { if (!L[i].on && L[i].mode === "live" && !b.liveOk) throw new Error("Confirm live betting first."); L[i].on = !L[i].on; } else if (b.action === "delete") L.splice(i, 1); }
   cbSave(); res.json({ ok: true });
 }));
+// ---- Strategy labs (admin): buy early and sell later, overshoot fade, Bitcoin lead-lag, maker sim, cross-market gap. Paper/backtest only. ----
+const XS_COINS = ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"];
+const xsNum = (v, d, lo, hi) => Math.max(lo, Math.min(hi, Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d));
+function xsRun(q, kind) {
+  const coins = String(q.coins || XS_COINS.join(",")).split(",").filter((c) => XS_COINS.includes(c)), bet = xsNum(q.bet, 10, 1, 100000);
+  let e1 = Math.round(xsNum(q.e1, 12, 2, 14)), e2 = Math.round(xsNum(q.e2, 8, 1, 14)); if (e2 > e1) [e1, e2] = [e2, e1];
+  const pmin = xsNum(q.pmin, 35, 2, 98), pmax = xsNum(q.pmax, 65, 3, 99), thr = xsNum(q.thr, 0.15, 0, 20), lb = Math.round(xsNum(q.lb, 3, 1, 15)), tp = xsNum(q.tp, 10, 1, 60), stop = xsNum(q.stop, 0, 0, 90), xmin = Math.round(xsNum(q.xmin, 3, 0, 13)), slip = xsNum(q.slip, 1, 0, 10), hi = xsNum(q.hi, 90, 70, 99), off = xsNum(q.off, 2, 0, 20), thru = xsNum(q.thru, 1, 0, 10), mfee = xsNum(q.mfee, 25, 0, 100) / 100, lag = xsNum(q.lag, 50, 0, 100) / 100;
+  const ok = (y) => y != null && y !== hist.MISSING && y > 0 && y < 100, sidePx = (s, j, side) => { const y = s.p && s.p[j]; if (!ok(y)) return null; return side === "yes" ? y : 100 - y; };
+  const mv = (s, k, L) => (s.b && s.b[k] > 0 && s.b[k + L] > 0 ? (s.b[k] / s.b[k + L] - 1) * 100 : null);
+  const btcBy = new Map(); if (kind === "leadlag") for (const s of samplesWith("BTC") || []) btcBy.set(s.close, s);
+  const fee = (c) => strat.feeC(c), trades = [];
+  const finish = (s, coin, side, k, cost, exitFn) => { // cost = what we paid (cents), exitFn decides the exit
+    const f0 = fee(cost) * (exitFn.maker ? mfee : 1), win = side === "yes" ? !!s.won : !s.won; let sell = null, how = "", f1 = 0;
+    for (let j = exitFn.start; j >= Math.max(xmin, 0) && j >= 0; j--) { const px = sidePx(s, j, side); if (px == null) continue;
+      if (exitFn.maker) { if (px >= cost + tp + thru) { sell = cost + tp; how = "tp"; f1 = fee(sell) * mfee; break; } } else if (px - slip >= cost + tp) { sell = px - slip; how = "tp"; f1 = fee(sell); break; }
+      if (stop > 0 && px - slip <= cost - stop) { sell = px - slip; how = "stop"; f1 = fee(Math.max(1, sell)); break; }
+      if (j === xmin && xmin > 0) { sell = px - slip; how = "time"; f1 = fee(Math.max(1, sell)); break; } }
+    if (sell == null) { sell = win ? 100 : 0; how = "settle"; f1 = 0; }
+    sell = Math.max(0, Math.min(100, sell)); const stake = cost + f0, pnlC = sell - f1 - stake, n = bet / (stake / 100);
+    trades.push({ close: s.close, coin, side, k, cost: stake, usd: n * pnlC / 100, how, win: pnlC > 0 });
+  };
+  for (const coin of coins) for (const s of samplesWith(coin) || []) {
+    if (!s.p) continue;
+    if (kind === "maker") {
+      for (const side of ["yes", "no"]) { const p0 = sidePx(s, e1, side); if (p0 == null || p0 < pmin || p0 > pmax) continue; const lim = p0 - off; if (lim < 1) continue; let fk = null;
+        for (let j = e1 - 1; j >= Math.max(e2, 0); j--) { const px = sidePx(s, j, side); if (px != null && px <= lim - thru) { fk = j; break; } }
+        if (fk != null) finish(s, coin, side, fk, lim, { maker: true, start: fk - 1 }); }
+      continue; }
+    for (let k = e1; k >= e2; k--) {
+      let side = null;
+      if (kind === "momentum") { const m = mv(s, k, lb); if (m != null && Math.abs(m) >= thr) side = m > 0 ? "yes" : "no"; }
+      else if (kind === "fade") { const y = s.p[k]; if (ok(y)) { if (y >= hi) side = "no"; else if (y <= 100 - hi) side = "yes"; } }
+      else if (kind === "leadlag") { if (coin === "BTC") break; const bt = btcBy.get(s.close), mb = bt ? mv(bt, k, lb) : null, ma = mv(s, k, lb); if (mb != null && ma != null && Math.abs(mb) >= thr && Math.abs(ma) <= Math.abs(mb) * lag && (ma * mb >= 0)) side = mb > 0 ? "yes" : "no"; }
+      if (!side) continue; const px = sidePx(s, k, side); if (px == null) continue; const cost = px + slip; if (px < pmin || px > pmax || cost >= 99) continue;
+      finish(s, coin, side, k, cost, { start: k - 1 }); break;
+    }
+  }
+  const nowS = Date.now() / 1000;
+  const one = (days) => { const lo = nowS - days * 86400, b = trades.filter((x) => x.close >= lo); let usd = 0, w = 0, cs = 0, peak = 0, dd = 0; const day = {}, how = { tp: 0, stop: 0, time: 0, settle: 0 }; for (const x of b) { usd += x.usd; if (x.win) w++; cs += x.cost; how[x.how]++; if (usd > peak) peak = usd; dd = Math.max(dd, peak - usd); const d = Math.floor(x.close / 86400); day[d] = (day[d] || 0) + x.usd; } const dv = Object.values(day);
+    return { days, bets: b.length, win: b.length ? Math.round(w / b.length * 1000) / 10 : null, usd: Math.round(usd * 100) / 100, roi: b.length ? Math.round(usd / (b.length * bet) * 1000) / 10 : null, avgCost: b.length ? Math.round(cs / b.length * 10) / 10 : null, maxDrop: Math.round(dd * 100) / 100, worstDay: dv.length ? Math.round(Math.min(...dv) * 100) / 100 : null, bestDay: dv.length ? Math.round(Math.max(...dv) * 100) / 100 : null, how }; };
+  const yr = trades.filter((x) => x.close >= nowS - 365 * 86400), byCoin = {}; for (const x of yr) { const o = byCoin[x.coin] || (byCoin[x.coin] = { bets: 0, usd: 0 }); o.bets++; o.usd += x.usd; } for (const c of Object.keys(byCoin)) { byCoin[c].usd = Math.round(byCoin[c].usd * 100) / 100; byCoin[c].roi = Math.round(byCoin[c].usd / (byCoin[c].bets * bet) * 1000) / 10; }
+  const half = (a, b2) => { const x = trades.filter((t) => t.close >= nowS - a * 86400 && t.close < nowS - b2 * 86400); const u = x.reduce((p, t) => p + t.usd, 0); return x.length ? Math.round(u / (x.length * bet) * 1000) / 10 : null; };
+  return { kind, wins: [30, 90, 180, 365].map(one), byCoin, olderHalfRoi: half(365, 182), newerHalfRoi: half(182, 0) };
+}
+for (const kind of ["momentum", "fade", "leadlag", "maker"]) app.get("/api/admin/xs/" + kind, users.requireOwner, wrap(async (req, res) => { res.json(xsRun(req.query, kind)); }));
+{ const flag = path.join(process.env.DATA_DIR || "./data", "xs-study-v1.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {}
+  const runs = [["momentum", {}], ["momentum", { thr: 0.3, tp: 15, lb: 2 }], ["momentum", { e1: 14, e2: 10, tp: 6, xmin: 6 }], ["fade", {}], ["fade", { hi: 85, pmin: 8, pmax: 30, tp: 10 }], ["leadlag", {}], ["leadlag", { thr: 0.3, lag: 30, tp: 10 }], ["maker", {}], ["maker", { off: 3, tp: 6 }]];
+  for (const [kind, q] of runs) { try { const r = xsRun(q, kind), y = r.wins[3], n = r.wins[0]; console.log("XS-STUDY " + JSON.stringify({ kind, q, y365: { bets: y.bets, win: y.win, roi: y.roi, usd: y.usd, avgCost: y.avgCost, how: y.how }, d30: { bets: n.bets, roi: n.roi }, d90: { bets: r.wins[1].bets, roi: r.wins[1].roi }, older: r.olderHalfRoi, newer: r.newerHalfRoi, byCoin: r.byCoin })); } catch (e) { console.log("XS-STUDY failed " + kind + " " + e.message); } }
+  console.log("XS-STUDY-DONE"); }, 150000); if (t.unref) t.unref(); }
+// Cross-market gap: the 15-minute market against the hourly price ladder that closes at the same moment.
+const XM_SERIES = [["BTC", "KXBTC15M", "KXBTC"], ["ETH", "KXETH15M", "KXETH"]];
+const xmD = (v) => { const x = Number(v); return Number.isFinite(x) ? x * 100 : null; };
+async function xmScan() {
+  const out = [];
+  for (const [coin, s15, sH] of XM_SERIES) {
+    let ev15 = [], evH = []; try { ev15 = (await getJson(BASE + "/events?series_ticker=" + s15 + "&status=open&with_nested_markets=true&limit=10")).events || []; evH = (await getJson(BASE + "/events?series_ticker=" + sH + "&status=open&with_nested_markets=true&limit=6")).events || []; } catch { continue; }
+    const hourly = new Map(); for (const e of evH) { const ms = e.markets || []; if (ms[0]) hourly.set(Date.parse(ms[0].close_time), ms); }
+    for (const e of ev15) for (const m of e.markets || []) {
+      const ct = Date.parse(m.close_time), lad = hourly.get(ct), tg = Number(m.floor_strike); if (!lad || !(tg > 0)) continue;
+      const bk = []; let tot = 0; for (const h of lad) { const b = xmD(h.yes_bid_dollars), a = xmD(h.yes_ask_dollars); if (b == null || a == null || a <= 0 || a > 100) continue; const mid = (b + a) / 2, lo = h.strike_type === "less" ? -Infinity : Number(h.floor_strike), hi2 = h.strike_type === "greater" ? Infinity : Number(h.cap_strike); if (!(lo < hi2)) continue; bk.push({ lo, hi: hi2, p: mid }); tot += mid; }
+      if (bk.length < 6 || tot < 60 || tot > 160) continue;
+      let above = 0; for (const b of bk) { if (b.lo >= tg) above += b.p; else if (b.hi > tg && isFinite(b.lo) && isFinite(b.hi)) above += b.p * (b.hi - tg) / (b.hi - b.lo); else if (b.hi > tg && !isFinite(b.lo)) { /* lower tail is entirely below */ } else if (b.hi === Infinity && b.lo < tg) above += b.p; }
+      const implied = Math.max(1, Math.min(99, above / tot * 100)), yb = xmD(m.yes_bid_dollars), ya = xmD(m.yes_ask_dollars); if (yb == null || ya == null || ya <= 0 || ya > 100) continue;
+      const yes = (yb + ya) / 2, buyYes = implied - ya - strat.feeC(ya), buyNo = (100 - implied) - (100 - yb) - strat.feeC(100 - yb), side = buyYes >= buyNo ? "yes" : "no";
+      out.push({ coin, ticker: m.ticker, close: ct / 1000, target: tg, yes: Math.round(yes * 10) / 10, implied: Math.round(implied * 10) / 10, gap: Math.round((implied - yes) * 10) / 10, side, edge: Math.round(Math.max(buyYes, buyNo) * 10) / 10, ask: Math.round((side === "yes" ? ya : 100 - yb) * 10) / 10 });
+    }
+  }
+  return out;
+}
+const XM_FILE = () => path.join(process.env.DATA_DIR || "./data", "xmarket.jsonl"), xmRes = new Map();
+{ const last = new Map(); const t = setInterval(async () => { try { const r = await xmScan(); let add = ""; for (const x of r) { if (x.edge < 2) continue; const k = x.ticker, n = Date.now(); if (last.get(k) && n - last.get(k) < 120000) continue; last.set(k, n); add += JSON.stringify({ t: n, ...x }) + "\n"; } if (add) { fs.appendFileSync(XM_FILE(), add); try { const st = fs.statSync(XM_FILE()); if (st.size > 2000000) { const ls = fs.readFileSync(XM_FILE(), "utf8").trim().split("\n"); fs.writeFileSync(XM_FILE(), ls.slice(-4000).join("\n") + "\n"); } } catch {} } } catch {} }, 60000); if (t.unref) t.unref(); }
+app.get("/api/admin/xs/xmarket", users.requireOwner, wrap(async (_req, res) => {
+  const now = await xmScan(); let recs = []; try { recs = fs.readFileSync(XM_FILE(), "utf8").trim().split("\n").filter(Boolean).map((l) => JSON.parse(l)); } catch {}
+  let calls = 0; for (const r of recs.slice(-300).reverse()) { if (r.close * 1000 + 120000 > Date.now() || xmRes.has(r.ticker) || calls >= 25) continue; calls++; try { const m = (await getJson(BASE + "/markets/" + r.ticker)).market; if (m && (m.result === "yes" || m.result === "no")) xmRes.set(r.ticker, m.result); } catch {} }
+  const done = recs.filter((r) => xmRes.has(r.ticker)), seen = new Set(), uniq = done.filter((r) => (seen.has(r.ticker) ? false : seen.add(r.ticker)));
+  let usd = 0, w = 0; for (const r of uniq) { const win = xmRes.get(r.ticker) === r.side, c = r.ask + strat.feeC(r.ask); if (win) w++; usd += (win ? 100 - c : -c) / c; }
+  res.json({ now: now.sort((a, b) => b.edge - a.edge), logged: recs.length, settled: uniq.length, win: uniq.length ? Math.round(w / uniq.length * 1000) / 10 : null, roi: uniq.length ? Math.round(usd / uniq.length * 1000) / 10 : null, recent: recs.slice(-8).reverse().map((r) => ({ t: r.t, coin: r.coin, side: r.side, edge: r.edge, gap: r.gap, res: xmRes.get(r.ticker) || null })) });
+}));
 // ---- Analyst Picks scanner (admin; paper only, no orders) ----
 // Kalshi's API has no analyst ratings, so the Buy % and analyst counts are kept in a small editable table (first filled from the app's Analyst picks list).
 const AP_FILE = () => path.join(process.env.DATA_DIR || "./data", "analyst-picks.json");
