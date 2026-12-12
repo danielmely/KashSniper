@@ -2074,13 +2074,16 @@ async function comboQuoteLog15() {
   const own = users.allUserIds().find((u) => users.isOwner(u)); const key = own && users.getKalshiKey(own); if (!key) { console.log("COMBO-QUOTE no owner Kalshi key"); return; }
   const send = (m, p, b) => kalshiSend(m, p, b, { id: key.id, pem: key.pem }), sleep = (ms) => new Promise((r) => setTimeout(r, ms)), short = (x, n = 300) => String(x && x.message ? x.message : typeof x === "string" ? x : JSON.stringify(x)).slice(0, n);
   let coll = null;
-  try {
-    const j = await send("GET", "/multivariate_event_collections?limit=200"), list = j.multivariate_contracts || j.collections || j.multivariate_event_collections || [];
-    console.log("COMBO-COLL " + JSON.stringify({ keys: Object.keys(j), n: list.length, tickers: list.map((c) => c.collection_ticker || c.ticker).slice(0, 25) }));
-    // only a collection where every leg must win (no allowed misses)
-    for (const c of list) { const t = JSON.stringify(c); if (Number(c.allowed_leg_misses || 0) === 0 && /15M/.test(t) && /(KXBTC|KXSOL|KXETH)/.test(t)) { coll = c.collection_ticker || c.ticker; console.log("COMBO-COLL pick " + coll + " " + t.slice(0, 700)); break; } }
-    if (!coll && list[0]) console.log("COMBO-COLL sample " + JSON.stringify(list[0]).slice(0, 700));
-  } catch (e) { console.log("COMBO-COLL failed " + short(e)); }
+  for (let attempt = 0; attempt < 3 && !coll; attempt++) {
+    try {
+      const j = await send("GET", "/multivariate_event_collections?limit=200"), list = j.multivariate_contracts || j.collections || j.multivariate_event_collections || [];
+      const info = list.filter((c) => /^KXMVECROSSCATEGORY/.test(c.collection_ticker || c.ticker || "")).map((c) => { const t = JSON.stringify(c); return { t: c.collection_ticker || c.ticker, misses: c.allowed_leg_misses, has15M: /15M/.test(t), btc15: /KXBTC15M/.test(t), sol15: /KXSOL15M/.test(t), len: t.length }; });
+      console.log("COMBO-COLL " + JSON.stringify({ n: list.length, cross: info }));
+      // the plain cross-category collection where every leg must win
+      const pick = list.find((c) => /^KXMVECROSSCATEGORY(-SHARD\d+)?-R$/.test(c.collection_ticker || c.ticker || "") && Number(c.allowed_leg_misses || 0) === 0 && /15M/.test(JSON.stringify(c)));
+      if (pick) { coll = pick.collection_ticker || pick.ticker; console.log("COMBO-COLL pick " + coll); }
+    } catch (e) { console.log("COMBO-COLL failed " + short(e)); await sleep(5000); }
+  }
   if (!coll) { console.log("COMBO-QUOTE stopped: no collection with 15-minute crypto markets found"); return; }
   let day = new Date().toDateString(), today = 0;
   for (;;) {
