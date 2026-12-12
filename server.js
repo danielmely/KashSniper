@@ -766,7 +766,7 @@ app.get("/api/commodities", users.requireOwner, async (_req, res) => {
 app.get("/api/sports", users.requireOwner, async (_req, res) => { try { res.json({ ...(await sports.live()), history: sports.summary() }); } catch (e) { res.status(502).json({ error: "Could not load sports markets." }); } });
 app.post("/api/sports/backtest", users.requireOwner, (req, res) => res.json(sports.backtest(req.body || {})));
 app.post("/api/sports/sweep", users.requireOwner, (req, res) => res.json(sports.sweep(req.body || {})));
-app.post("/api/sports/history", users.requireOwner, (_req, res) => { sports.run(365); res.json(sports.summary()); });
+app.post("/api/sports/history", users.requireOwner, (_req, res) => { if (process.env.SPORTS_ON !== "1") return res.status(410).json({ error: "Sports is paused." }); sports.run(365); res.json(sports.summary()); });
 app.get("/api/admin/extras", users.requireOwner, (_req, res) => res.json(Object.fromEntries(Object.keys(hist.COINS).map((c) => [c, { label: hist.COINS[c].label, markets: hist.samplesFor(c).length, ...extras.info(c) }]))));
 app.post("/api/admin/extras/build", users.requireOwner, (req, res) => { const c = String((req.body || {}).coin || "BTC"); if (!hist.coinOk(c)) return res.status(400).json({ error: "Unknown coin." }); extras.build(c, hist.samplesFor(c)); res.json({ ok: true }); });
 import { POSTS as REDDIT } from "./reddit.js";
@@ -1304,7 +1304,8 @@ app.get("/api/admin/downloads", users.requireOwner, (_req, res) => res.json(dlSt
 app.post("/api/admin/downloads/cancel", users.requireOwner, (_req, res) => { hist.cancelDownloads(); res.json(dlStatus()); });
 app.post("/api/admin/downloads/resume", users.requireOwner, (_req, res) => { hist.resumeDownloads(); res.json(dlStatus()); });
 // Admin Downloads page: one market type at a time ("crypto", "comm" or "sports"). Each page lists and controls only its own downloads.
-const dlMode = (m) => (m === "comm" || m === "sports" ? m : "crypto");
+const SPORTS_ON = process.env.SPORTS_ON === "1";
+const dlMode = (m) => (m === "comm" || (m === "sports" && SPORTS_ON) ? m : "crypto");
 const dlCoins = (mode) => (mode === "sports" ? sports.SPORTS.map((x) => "SPORTS:" + x) : ["BTC", ...ALT].filter((c) => hist.COINS[c] && hist.grp(c) === (mode === "comm" ? "comm" : "crypto")));
 const dlQ = []; let dlBusy = false; // started downloads run one at a time, to stay inside Kalshi's rate limit
 const dlJob = (c) => (c.startsWith("SPORTS:") ? sports.run(365, 2500, true, c.slice(7)) : c === "BTC" ? hist.keepBtc(true) : hist.keepCoin(c, true));
@@ -1741,7 +1742,7 @@ async function reportFor(req) {
   const day = (t) => new Date(t - tz * 60000).toISOString().slice(0, 10);
   const out = { from, to, generated: Date.now(), bots: [], totals: null, daily: [], trades: [] }, dmap = {};
   const show = ["paper", "live", "both"].includes(req.query.show) ? req.query.show : "paper", uid = req.uidOverride || users.optUid(req);
-  const sets = [], mode = ["crypto", "comm", "sports"].includes(req.query.mode) ? req.query.mode : "crypto", owner = !!uid && users.isOwner(uid);
+  const sets = [], mode = ["crypto", "comm", ...(process.env.SPORTS_ON === "1" ? ["sports"] : [])].includes(req.query.mode) ? req.query.mode : "crypto", owner = !!uid && users.isOwner(uid);
   // each app side only reports its own markets: crypto (gold and silver stay with crypto for non-admin accounts), commodities, sports
   const inSide = (c) => mode === "sports" ? false : mode === "comm" ? COMM_SIDE.has(c) : !COMM_SIDE.has(c);
   if (show !== "live") if (uid) for (const id of Object.keys(botmod.PRESETS)) { const c = assetFor(id); if (inSide(c)) sets.push({ id, label: botmod.PRESETS[id].label || id, coin: c, t: readTrades(owner ? id : ppId(uid, id)) }); }
