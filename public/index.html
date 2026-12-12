@@ -236,6 +236,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 <div id="gdl" style="padding:0 16px"></div>
 <section id="home" aria-label="Bots">
 <button class="bigc nc dc" data-id="live" style="--c:255,59,48" onclick="openReal()"><span class="bi" aria-hidden="true">🔴</span><b class="bt">Live Stack Bots</b></button>
+<button class="bigc nc dc adc" data-id="apk" style="--c:52,199,89" onclick="apOpen()"><span class="bi" aria-hidden="true">📈</span><b class="bt">Analyst Picks</b></button>
 <button class="bigc nc dc adc" data-id="cbots" style="--c:255,59,48" onclick="kcbotOpen()"><span class="bi" aria-hidden="true">🧩</span><b class="bt">Live Combo Bots</b></button>
 <button class="bigc pre" data-id="pre" onclick="openPresets()"><span class="bi" aria-hidden="true">💸</span><b class="bt">Presets</b></button>
 <button class="bigc cus" data-id="cus" onclick="openCustom()"><span class="bi" aria-hidden="true"><img src="/custom-icon.png" alt="" style="width:1.4em;height:1.4em;object-fit:contain;display:block"></span><b class="bt">Custom</b></button>
@@ -263,6 +264,7 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 
 <div class="bal" id="balBox" aria-live="polite"><button class="ib dx" onclick="closeMenu()" aria-label="Close menu">✕</button><div class="bl">Kalshi balance</div><div class="brow"><div class="bv" id="balTxt">$0</div><span class="bst" id="balSt"></span></div><div class="pg" id="balPg"><div class="pv z" id="balPv" style="margin:0">$0</div><select id="balSel" aria-label="Profit and loss period" onchange="balPer(this.value)"></select></div></div>
 <button class="mi dashd" onclick="closeMenu();openReal()" data-oc="255,59,48"><span class="mie">🔴</span><span>Live Stack Bots</span></button>
+<button class="mi stkmi dashd" onclick="closeMenu();apOpen()" data-oc="52,199,89"><span class="mie">📈</span><span>Analyst Picks</span></button>
 <button class="mi stkmi dashd" onclick="closeMenu();kcbotOpen()" data-oc="255,59,48"><span class="mie">🧩</span><span>Live Combo Bots</span></button>
 <button class="mi" onclick="closeMenu();showBots()" data-oc="10,132,255"><span class="mie">🏠</span><span>Dash</span></button>
 <button class="mi stkmi" onclick="closeMenu();openStreaks()" data-oc="255,149,0"><span class="mie">🔥</span><span>Streaks</span></button>
@@ -295,6 +297,10 @@ window.__pre={};window.pfetch=function(k,u,o){var p=window.__pre[k];if(p){window
 <div class="sheet" id="kcbotsheet"><div class="pane" role="dialog" aria-label="Live Combo Bots">
 <div class="hd"><button class="backb" onclick="kcbotClose()" aria-label="Back"><i>‹</i>Back</button><b>🧩 Live Combo Bots</b></div>
 <div id="kcbotBox"></div>
+</div></div>
+<div class="sheet" id="apsheet"><div class="pane" role="dialog" aria-label="Analyst Picks">
+<div class="hd"><button class="backb" onclick="apClose()" aria-label="Back"><i>‹</i>Back</button><b>📈 Analyst Picks</b></div>
+<div id="apBox"></div>
 </div></div>
 <div class="sheet" id="kcbsheet"><div class="pane" role="dialog" aria-label="Combos">
 <div class="hd"><button class="backb" onclick="kcbClose()" aria-label="Back"><i>‹</i>Back</button><b>Combos 🧩</b></div>
@@ -2119,6 +2125,17 @@ function kcbRuleSet(k,v){const R=KCB.rule;R[k]=v;R.res=null;R.err=''}
 function kcbRuleCoin(c){const R=KCB.rule,i=R.coins.indexOf(c);if(i>=0)R.coins.splice(i,1);else R.coins.push(c);R.res=null;R.err='';kcbDraw()}
 async function kcbRuleRun(){const R=KCB.rule;if(R.busy)return;R.busy=1;R.err='';R.res=null;kcbDraw();try{const q=new URLSearchParams({coins:R.coins.join(','),n:R.n,kmin:R.kmin,kmax:R.kmax,minLeg:R.minLeg,minCombo:R.minCombo,markup:R.markup,bet:R.bet,mode:R.mode,maxCombos:R.maxCombos}),r=await fetch('/api/admin/kcombo/rule?'+q,{headers:authHdr(),signal:AbortSignal.timeout(30000)}),j=await r.json();if(!r.ok)throw new Error(j.error||'Could not run.');R.res=j}catch(e){R.err=String(e.message||e)}R.busy=0;kcbDraw()}
 const KCR={d:null,err:'',ok:'',kill:0,tm:null};
+const AP={d:null,busy:false,err:'',risk:10,txt:null};
+function apOpen(){$('apsheet').classList.add('on');document.body.style.overflow='hidden';apDraw();apScan()}
+function apClose(){$('apsheet').classList.remove('on');document.body.style.overflow=''}
+async function apScan(){AP.busy=true;AP.err='';apDraw();try{const r=await fetch('/api/admin/analyst/scan?risk='+encodeURIComponent(AP.risk),{headers:authHdr(),signal:AbortSignal.timeout(90000)}),j=await r.json();if(!r.ok)throw new Error(j.error||'Error');AP.d=j}catch(e){AP.err=String(e.message||e)}AP.busy=false;apDraw()}
+async function apSaveRatings(){try{const r=await fetch('/api/admin/analyst/picks',{method:'POST',headers:{...authHdr(),'Content-Type':'application/json'},body:JSON.stringify({text:AP.txt}),signal:AbortSignal.timeout(20000)}),j=await r.json();if(!r.ok)throw new Error(j.error||'Error');AP.txt=null;apScan()}catch(e){AP.err=String(e.message||e);apDraw()}}
+function apDraw(){const b=$('apBox');if(!b)return;if(document.activeElement&&document.activeElement.tagName==='INPUT'||document.activeElement&&document.activeElement.tagName==='TEXTAREA')return;const d=AP.d,m=v=>v==null?'–':v;
+ let h=`<div class="card" style="margin:10px 0"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><div style="text-align:left"><b>${d?d.passing+' of '+d.total+' picks pass':'Scanning…'}</b><div class="small" style="text-align:left">Paper only. No orders are placed.</div></div><button class="btn2" style="min-height:42px;padding:0 14px" onclick="apScan()" ${AP.busy?'disabled':''}>${AP.busy?'Scanning…':'Scan'}</button></div>${AP.err?`<div class="small" style="color:var(--r);text-align:left;margin-top:6px">${esc(AP.err)}</div>`:''}</div>`;
+ if(d){h+=`<div class="card" style="margin:10px 0"><div style="text-align:left;font-weight:650">Best basket</div>`+(d.plan.length?d.plan.map(p=>`<div class="kv"><span>${esc(p.sym)}</span><span>stop ${p.stopPct}% · $${p.notional.toFixed(0)} size</span></div>`).join('')+`<div class="small" style="text-align:left;margin-top:6px">Risk $${d.risk} total, split evenly. Stops are 2 days of normal movement. Picks that move together are left out.</div>`:`<div class="small" style="text-align:left;margin-top:6px">No pick passes right now.</div>`)+`</div>`;
+  h+=`<div class="card" style="margin:10px 0"><div style="text-align:left;font-weight:650">Analyst picks</div>`+d.picks.map(p=>{const st=p.ok?(p.note?'Watch':'Go'):'No',col=p.ok?(p.note?'#ff9f0a':'var(--g)'):'var(--r)';return `<div style="border-top:1px solid var(--bd);padding:8px 0;text-align:left"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(p.sym)} <span class="small">${m(p.pct)}% Buy · ${m(p.n)} analysts</span></b><b style="color:${col}">${st}</b></div><div class="small" style="text-align:left">20-day ${p.ret20==null?'–':(p.ret20>0?'+':'')+p.ret20+'%'} · spread ${p.spreadPct==null?'–':p.spreadPct+'%'} · ${p.leverage?Math.round(p.leverage*10)/10+'x max':''}${p.rule&&p.rule.n>=5?' · trend rule '+p.rule.win+'% won ('+p.rule.n+')':''}</div>${p.why.length?`<div class="small" style="text-align:left;color:var(--r)">${p.why.map(esc).join(' · ')}</div>`:''}${p.note?`<div class="small" style="text-align:left">${esc(p.note)}</div>`:''}</div>`}).join('')+`</div>`;
+  h+=`<details class="card" style="margin:10px 0"><summary><span>Ratings table</span></summary><div class="small" style="text-align:left">Kalshi doesn't provide analyst ratings. Paste one per line: SYMBOL buy% analysts.</div><textarea id="apTxt" rows="8" style="width:100%;margin-top:6px" oninput="AP.txt=this.value">${esc(AP.txt!=null?AP.txt:'')}</textarea><button class="btn2" style="width:100%;min-height:42px;margin-top:6px" onclick="apSaveRatings()">Save and scan</button></details>`}
+ b.innerHTML=h;if(d&&AP.txt==null){fetch('/api/admin/analyst/picks',{headers:authHdr()}).then(r=>r.json()).then(j=>{if(AP.txt==null&&j.rows){AP.txt=j.rows.map(r=>r.sym+' '+r.pct+' '+r.n).join('\n');const t=$('apTxt');if(t)t.value=AP.txt}}).catch(()=>{})}}
 function kcbotOpen(){$('kcbotsheet').classList.add('on');document.body.style.overflow='hidden';kcbotLoad();clearInterval(KCR.tm);KCR.tm=setInterval(()=>{if($('kcbotsheet').classList.contains('on'))kcbotLoad()},8000)}
 function kcbotClose(){clearInterval(KCR.tm);$('kcbotsheet').classList.remove('on');document.body.style.overflow=''}
 async function kcbotLoad(){try{const r=await fetch('/api/admin/kcombo/risk',{headers:authHdr()});if(r.ok)KCR.d=await r.json();await kcbBotsLoad()}catch(e){}const ae=document.activeElement;if(!(ae&&$('kcbotBox')&&$('kcbotBox').contains(ae)&&/INPUT|SELECT/.test(ae.tagName)))kcbotDraw()}
@@ -2306,7 +2323,7 @@ function dlDraw(){const el=$('adDl'),s=DL.s;if(!el||!s)return;const run=s.runnin
 
 // Dashboard pins: a small + / − on each side menu item adds or removes that card on the dashboard (saved on this device)
 (function(){const PK='kc_dash_pins',HK='kc_dash_hide',rd=k=>{try{const a=JSON.parse(localStorage.getItem(k)||'[]');return Array.isArray(a)?a:[]}catch(e){return[]}},wr=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
- const NATIVE={'Live Stack Bots':'live','Live Combo Bots':'cbots','Calendar':'cal','Profit Calculator':'calc','Strategies':'strat','Downloads':'dls'},SKIP=new Set(['Dash','How To: Set Up','Terms & Privacy']);let sig='';
+ const NATIVE={'Live Stack Bots':'live','Live Combo Bots':'cbots','Analyst Picks':'apk','Calendar':'cal','Profit Calculator':'calc','Strategies':'strat','Downloads':'dls'},SKIP=new Set(['Dash','How To: Set Up','Terms & Privacy']);let sig='';
  const items=()=>[...document.querySelectorAll('#drawer .drawer .mi')].map(el=>{const sp=el.querySelector('span:not(.mie):not(.dpin)'),label=sp?sp.textContent.trim():'';return{el,label}}).filter(x=>x.label&&!SKIP.has(x.label));
  const nativeCard=l=>{const id=NATIVE[l];if(!id)return null;const c=document.querySelector('#home .bigc[data-id="'+id+'"]');if(!c)return null;const adm=document.body.classList.contains('isadm');return(c.classList.contains('adc')&&!adm)||(c.classList.contains('nuc')&&adm)?null:c};
  const key=l=>'m_'+l.toLowerCase().replace(/[^a-z0-9]+/g,'');

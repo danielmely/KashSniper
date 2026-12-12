@@ -963,6 +963,59 @@ app.post("/api/admin/kcombo/bots", users.requireOwner, wrap(async (req, res) => 
   } else { const i = L.findIndex((x) => x.id === b.id); if (i < 0) throw new Error("No such bot."); if (b.action === "toggle") { if (!L[i].on && L[i].mode === "live" && !b.liveOk) throw new Error("Confirm live betting first."); L[i].on = !L[i].on; } else if (b.action === "delete") L.splice(i, 1); }
   cbSave(); res.json({ ok: true });
 }));
+// ---- Analyst Picks scanner (admin; paper only, no orders) ----
+// Kalshi's API has no analyst ratings, so the Buy % and analyst counts are kept in a small editable table (first filled from the app's Analyst picks list).
+const AP_FILE = () => path.join(process.env.DATA_DIR || "./data", "analyst-picks.json");
+const AP_SEED = { ANET: [100, 28], AMZN: [95, 58], BLK: [95, 20], APH: [95, 19], ADI: [94, 32], ASML: [93, 27], MSFT: [92, 52], BA: [90, 29], GOOGL: [89, 55], MA: [89, 45], TSM: [89, 19], META: [88, 57] };
+const apLoad = () => { try { return JSON.parse(fs.readFileSync(AP_FILE(), "utf8")); } catch { const rows = {}; for (const [k, [pct, n]] of Object.entries(AP_SEED)) rows[k] = { pct, n }; return { rows, upd: 0 }; } };
+const apNum = (v) => { const x = Number(v); return Number.isFinite(x) ? x : null; };
+const apMean = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const apStd = (a) => { const m = apMean(a); return Math.sqrt(apMean(a.map((x) => (x - m) * (x - m)))); };
+const apCorr = (a, b) => { const n = Math.min(a.length, b.length); if (n < 15) return 0; const x = a.slice(-n), y = b.slice(-n), mx = apMean(x), my = apMean(y); let sxy = 0, sxx = 0, syy = 0; for (let i = 0; i < n; i++) { sxy += (x[i] - mx) * (y[i] - my); sxx += (x[i] - mx) ** 2; syy += (y[i] - my) ** 2; } return sxx && syy ? sxy / Math.sqrt(sxx * syy) : 0; };
+async function apOne(sym, row) {
+  const ticker = "KX" + sym + "PERP", r = { sym, ticker, pct: row.pct, n: row.n, why: [], ok: false };
+  let m; try { m = (await getJson(BASE + "/margin/markets/" + ticker)).market; } catch { r.why.push("No Kalshi perp for this stock"); return r; }
+  const bid = apNum(m.bid), ask = apNum(m.ask), last = apNum(m.price), validAsk = ask != null && ask < 1e6 && ask > 0, validBid = bid != null && bid > 0;
+  r.price = last; r.leverage = apNum(m.leverage_estimate); r.open = !!(m.schedule && m.schedule.is_open); r.vol24 = apNum(m.volume_24h_notional_value_dollars); r.oi = apNum(m.open_interest_notional_value_dollars);
+  r.spreadPct = validAsk && validBid ? Math.round((ask - bid) / ((ask + bid) / 2) * 10000) / 100 : null;
+  try { const f = await getJson(BASE + "/margin/funding_rates/estimate?ticker=" + ticker); r.funding = apNum(f.funding_rate); } catch { r.funding = null; }
+  let cs = []; try { const now = Math.floor(Date.now() / 1000); cs = ((await getJson(BASE + "/margin/markets/" + ticker + "/candlesticks?start_ts=" + (now - 90 * 86400) + "&end_ts=" + now + "&period_interval=1440")).candlesticks || []).map((c) => apNum(c.price && c.price.close)).filter((x) => x > 0); } catch {}
+  r.days = cs.length;
+  if (cs.length >= 25) {
+    const c = cs, last = c[c.length - 1], ma20 = apMean(c.slice(-20)), rets = []; for (let i = 1; i < c.length; i++) rets.push(c[i] / c[i - 1] - 1);
+    r.ret5 = Math.round((last / c[c.length - 6] - 1) * 1000) / 10; r.ret20 = Math.round((last / c[c.length - 21] - 1) * 1000) / 10; r.aboveMa = last > ma20; r.volD = Math.round(apStd(rets.slice(-20)) * 1000) / 10; r.rets = rets;
+    let n = 0, w = 0, sum = 0; for (let i = 20; i + 5 < c.length; i++) { if (c[i] > apMean(c.slice(i - 19, i + 1)) && c[i] / c[i - 20] > 1) { n++; const f = c[i + 5] / c[i] - 1; sum += f; if (f > 0) w++; } }
+    r.rule = { n, win: n ? Math.round(w / n * 100) : null, avg: n ? Math.round(sum / n * 1000) / 10 : null };
+  }
+  // go / no-go
+  if (row.pct < 85) r.why.push("Analyst Buy " + row.pct + "% is under 85%"); if (row.n < 15) r.why.push("Only " + row.n + " analysts");
+  if (r.days < 25) r.why.push("Not enough price history"); else { if (!r.aboveMa) r.why.push("Price is below its 20-day average"); if (!(r.ret20 > 0)) r.why.push("Down over 20 days"); if (r.rule && r.rule.n >= 8 && r.rule.win < 50) r.why.push("That trend rule won only " + r.rule.win + "% of the time"); }
+  if (!r.open) r.note = "Market closed, so the spread is not checked yet"; else if (r.spreadPct == null) r.why.push("No two-sided market (empty book)"); else if (r.spreadPct > 1) r.why.push("Spread is " + r.spreadPct + "% (costly to enter)");
+  if (r.funding != null && r.funding > 0.0005) r.why.push("Longs pay high funding");
+  if (r.vol24 != null && r.vol24 < 100000) r.why.push("Thin volume");
+  r.ok = r.why.length === 0;
+  r.score = Math.round((row.pct - 80) + Math.min(20, row.n / 3) + (r.ret20 > 0 ? Math.min(15, r.ret20) : 0) + (r.aboveMa ? 5 : 0) - (!r.open ? 0 : r.spreadPct == null ? 15 : Math.min(15, r.spreadPct * 3)) - (r.volD > 3 ? 5 : 0));
+  return r;
+}
+app.get("/api/admin/analyst/picks", users.requireOwner, (_req, res) => { const d = apLoad(); res.json({ rows: Object.entries(d.rows).map(([sym, v]) => ({ sym, pct: v.pct, n: v.n })), upd: d.upd }); });
+app.post("/api/admin/analyst/picks", users.requireOwner, wrap(async (req, res) => {
+  const lines = String((req.body && req.body.text) || "").split(/\n+/), rows = {};
+  for (const ln of lines) { const m = ln.trim().match(/^([A-Za-z.]{1,6})[\s,:=]+(\d{1,3})(?:\s*%)?(?:[\s,:]+(\d{1,3}))?/); if (m) rows[m[1].toUpperCase()] = { pct: Math.min(100, Number(m[2])), n: Number(m[3]) || 0 }; }
+  if (!Object.keys(rows).length) throw new Error("Use one per line: SYMBOL buy% analysts, like AMZN 95 58.");
+  if (Object.keys(rows).length > 60) throw new Error("Up to 60 stocks.");
+  fs.writeFileSync(AP_FILE(), JSON.stringify({ rows, upd: Date.now() })); res.json({ ok: true, count: Object.keys(rows).length });
+}));
+app.get("/api/admin/analyst/scan", users.requireOwner, wrap(async (req, res) => {
+  const d = apLoad(), syms = Object.keys(d.rows), out = [], risk = Math.max(1, Math.min(10000, Number(req.query.risk) || 10)), maxN = Math.max(1, Math.min(6, Math.round(Number(req.query.n) || 4)));
+  let i = 0; await Promise.all([0, 1, 2].map(async () => { while (i < syms.length) { const s = syms[i++]; try { out.push(await apOne(s, d.rows[s])); } catch (e) { out.push({ sym: s, ok: false, why: ["Scan error: " + String(e.message || e).slice(0, 80)], score: -99 }); } } }));
+  out.sort((a, b) => (b.ok - a.ok) || ((b.score || -99) - (a.score || -99)));
+  // basket: best passing picks that do not move together (60-day daily return correlation under 0.7)
+  const basket = []; for (const r of out) { if (!r.ok || basket.length >= maxN) continue; if (basket.every((b) => apCorr(b.rets || [], r.rets || []) < 0.7)) basket.push(r); }
+  const per = basket.length ? risk / basket.length : 0;
+  const plan = basket.map((r) => { const stopPct = Math.max(2, Math.round(r.volD * 2 * 10) / 10), notional = Math.round(per / (stopPct / 100) * 100) / 100, lev = r.leverage || 1; return { sym: r.sym, stopPct, notional, margin: Math.round(notional / Math.min(lev, 2) * 100) / 100, riskUsd: Math.round(per * 100) / 100 }; });
+  for (const r of out) delete r.rets;
+  res.json({ at: Date.now(), ratingsUpd: d.upd, total: out.length, passing: out.filter((r) => r.ok).length, picks: out, basket: basket.map((r) => r.sym), plan, risk });
+}));
 const CRISK_FILE = () => path.join(process.env.DATA_DIR || "./data", "combo-risk.json");
 let crisk = null; const etDay = (t) => new Date(t || Date.now()).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
 const cbRisk = () => { if (!crisk) { try { crisk = JSON.parse(fs.readFileSync(CRISK_FILE(), "utf8")); } catch { crisk = {}; } crisk = { perBetCap: 5, maxOpen: 25, dailyLoss: 20, profitGoal: 0, minCombo: 70, ...crisk }; } return crisk; };
