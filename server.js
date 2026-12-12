@@ -2110,12 +2110,13 @@ async function comboQuoteLog15() {
     } catch (e) { console.log("COMBO-COLL failed " + short(e)); await sleep(5000); }
   }
   if (!coll) { console.log("COMBO-QUOTE stopped: no collection with 15-minute crypto markets found"); return; }
-  let day = new Date().toDateString(), today = 0;
+  let day = new Date().toDateString(), today = 0, idle = 0;
   for (;;) {
     try {
       if (new Date().toDateString() !== day) { day = new Date().toDateString(); today = 0; }
       if (today >= 300) { await sleep(600000); continue; }
-      const legs = ["BTC", "ETH", "SOL", "XRP", "DOGE"].map((c) => { const d = chartData(c, { trace: false }), m = d && d.market; if (!m || !(m.secondsLeft >= 360) || m.yes == null || m.no == null) return null; const side = m.yes >= m.no ? "yes" : "no"; return { coin: c, ticker: m.ticker, side, px: side === "yes" ? m.yes : m.no, secs: m.secondsLeft }; }).filter((x) => x && x.px >= 80).sort((a, b) => b.px - a.px).slice(0, 2);
+      const legs = ["BTC", "ETH", "SOL", "XRP", "DOGE"].map((c) => { const d = chartData(c, { trace: false }), m = d && d.market; if (!m || !(m.secondsLeft >= 75) || m.yes == null || m.no == null) return null; const side = m.yes >= m.no ? "yes" : "no"; return { coin: c, ticker: m.ticker, side, px: side === "yes" ? m.yes : m.no, secs: m.secondsLeft }; }).filter((x) => x && x.px >= 80).sort((a, b) => b.px - a.px).slice(0, 2);
+      idle++; if (idle % 10 === 1 && legs.length < 2) console.log("COMBO-QUOTE idle: fewer than 2 markets at 80c+ with 75s+ left");
       if (legs.length === 2) {
         today++; const rec = { t: Date.now(), legs: legs.map((l) => l.coin + ":" + l.side + "@" + l.px), mult: Math.round(((legs[0].px * legs[1].px) / 100) * 10) / 10, secs: Math.min(legs[0].secs, legs[1].secs) };
         try {
@@ -2134,7 +2135,7 @@ async function comboQuoteLog15() {
         console.log("COMBO-QUOTE " + JSON.stringify(rec));
       }
     } catch (e) { console.log("COMBO-QUOTE loop error " + short(e)); }
-    await sleep(180000);
+    await sleep(90000);
   }
 }
 { const t = setTimeout(() => { comboQuoteLog15().catch((e) => console.log("COMBO-QUOTE failed " + String(e.message || e).slice(0, 200))); }, 150000); if (t.unref) t.unref(); }
@@ -2163,4 +2164,4 @@ async function holdSweep15() {
   for (const r of rows.slice(0, 20)) console.log("HOLD-ROW " + JSON.stringify(r));
   console.log("HOLD-DONE");
 }
-{ const flag = path.join(process.env.DATA_DIR || "./data", "hold-v15.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} holdSweep15().catch((e) => console.log("HOLD failed " + e.message)); }, 110000); if (t.unref) t.unref(); }
+{ const flag = path.join(process.env.DATA_DIR || "./data", "hold-v15b.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} holdSweep15().catch((e) => console.log("HOLD failed " + e.message)); }, 110000); if (t.unref) t.unref(); }
