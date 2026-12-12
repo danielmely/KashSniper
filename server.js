@@ -859,6 +859,51 @@ const liveBots = (uid) => [
 ];
 const followable = (uid, id) => !!botmod.PRESETS[id] || (!!uid && (id === customIid(uid) || saved.some((m) => m.id === id && savedOwned(m, uid))));
 const wrap = (fn) => async (req, res) => { try { await fn(req, res); } catch (e) { res.status(409).json({ error: String(e.message || e).slice(0, 200) }); } };
+// ---- Live combo bet (admin): ask Kalshi market makers for a price on the picked combo, then buy it if the owner confirms ----
+let comboCollName = null; const comboPending = new Map();
+const comboSend = (uid) => { const k = users.getKalshiKey(uid); if (!k) throw new Error("Add your Kalshi key first."); return (m, p, b) => kalshiSend(m, p, b, { id: k.id, pem: k.pem }); };
+async function comboCollFind(send) {
+  if (comboCollName) return comboCollName;
+  const j = await send("GET", "/multivariate_event_collections?limit=200"), list = j.multivariate_contracts || j.collections || j.multivariate_event_collections || [];
+  const pick = list.find((c) => /^KXMVECROSSCATEGORY(-SHARD\d+)?-R$/.test(c.collection_ticker || c.ticker || "") && Number(c.allowed_leg_misses || 0) === 0 && /15M/.test(JSON.stringify(c)));
+  if (!pick) throw new Error("Kalshi has no combo for these markets right now.");
+  return (comboCollName = pick.collection_ticker || pick.ticker);
+}
+app.post("/api/admin/kcombo/quote", users.requireOwner, wrap(async (req, res) => {
+  const b = req.body || {}, legs = (Array.isArray(b.legs) ? b.legs : []).filter((l) => l && ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(l.coin) && ["yes", "no"].includes(l.side)).slice(0, 6), dollars = Math.max(1, Math.min(50, Number(b.dollars) || 5));
+  if (legs.length < 2 || new Set(legs.map((l) => l.coin)).size !== legs.length) throw new Error("Pick 2 or more different markets.");
+  const send = comboSend(req.uid), coll = await comboCollFind(send), sel = [], mult = [];
+  for (const l of legs) {
+    const d = chartData(l.coin, { trace: false }), m = d && d.market; if (!m || !(m.secondsLeft >= 45)) throw new Error(l.coin + " closes too soon to bet.");
+    const px = l.side === "yes" ? m.yes : m.no; if (px == null) throw new Error(l.coin + " has no price right now.");
+    mult.push(px / 100); const mk = (await send("GET", "/markets/" + encodeURIComponent(m.ticker))).market || {}; sel.push({ market_ticker: m.ticker, event_ticker: mk.event_ticker, side: l.side });
+  }
+  const multP = mult.reduce((a, x) => a * x, 1), contracts = Math.max(1, Math.floor(dollars / Math.max(0.05, multP)));
+  const cr = await send("POST", "/multivariate_event_collections/" + encodeURIComponent(coll), { selected_markets: sel, with_market_payload: false });
+  let rfq = null, err = ""; for (const body of [{ market_ticker: cr.market_ticker, contracts_fp: contracts.toFixed(2), rest_remainder: false }, { market_ticker: cr.market_ticker, contracts, rest_remainder: false }]) { try { rfq = await send("POST", "/communications/rfqs", body); break; } catch (e) { err = String(e.message || e).slice(0, 160); } }
+  const id = rfq && (rfq.id || rfq.rfq_id || (rfq.rfq && rfq.rfq.id)); if (!id) throw new Error("Kalshi would not take the price request. " + err);
+  let best = null;
+  for (let i = 0; i < 8 && !best; i++) {
+    await new Promise((r) => setTimeout(r, 1000));
+    try { const q = await send("GET", "/communications/quotes?rfq_id=" + encodeURIComponent(id)); for (const x of q.quotes || []) { const nb = Number(x.no_bid_dollars ?? x.no_bid), qid = x.id || x.quote_id; if (qid && Number.isFinite(nb) && nb > 0 && nb < 1 && (!best || 1 - nb < best.ask)) best = { qid, ask: 1 - nb }; } } catch {}
+  }
+  if (!best) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(id)); } catch {} throw new Error("No market maker priced it. Try again in a moment."); }
+  const cost = Math.round(best.ask * contracts * 100) / 100, token = String(id);
+  comboPending.set(token, { uid: req.uid, qid: best.qid, ask: best.ask, contracts, legs, combo: cr.market_ticker, exp: Date.now() + 20000 });
+  res.json({ token, askCents: Math.round(best.ask * 1000) / 10, multCents: Math.round(multP * 1000) / 10, extraPct: Math.round((best.ask / multP - 1) * 1000) / 10, contracts, cost, payout: contracts, secs: 20 });
+}));
+app.post("/api/admin/kcombo/bet", users.requireOwner, wrap(async (req, res) => {
+  const t = String((req.body || {}).token || ""), q = comboPending.get(t); comboPending.delete(t);
+  if (!q || q.uid !== req.uid) throw new Error("That price is gone. Get a new one.");
+  const send = comboSend(req.uid);
+  if (Date.now() > q.exp) { try { await send("DELETE", "/communications/rfqs/" + encodeURIComponent(t)); } catch {} throw new Error("That price timed out. Get a new one."); }
+  let done = false, err = "";
+  for (const ep of ["/communications/rfqs/" + encodeURIComponent(t) + "/quotes/" + encodeURIComponent(q.qid) + "/accept", "/communications/quotes/" + encodeURIComponent(q.qid) + "/accept"]) { try { await send("PUT", ep, { accepted_side: "yes" }); done = true; err = ""; break; } catch (e) { err = String(e.message || e).slice(0, 160); } }
+  const rec = { t: Date.now(), legs: q.legs.map((l) => l.coin + ":" + l.side), combo: q.combo, askCents: Math.round(q.ask * 1000) / 10, contracts: q.contracts, ok: done, err };
+  console.log("COMBO-BET " + JSON.stringify(rec)); try { fs.appendFileSync(path.join(process.env.DATA_DIR || "./data", "combo-bets.jsonl"), JSON.stringify(rec) + "\n"); } catch {}
+  if (!done) throw new Error("Kalshi did not accept: " + err);
+  res.json({ ok: true, contracts: q.contracts, cost: Math.round(q.ask * q.contracts * 100) / 100, combo: q.combo });
+}));
 app.get("/api/live/estimate", users.requireUser, wrap(async (req, res) => { // combined estimate for the chosen bots: what their past trades would have made per day if every bet were the live per-bet amount
   const ids = String(req.query.ids || "").split(",").filter((id) => id && followable(req.uid, id)).slice(0, 10), amt = Math.min(1e6, Math.max(1, Number(req.query.amt) || 5)), days = 30, from = Date.now() - days * 86400000;
   const et = (t) => new Date(t).toLocaleDateString("en-CA", { timeZone: "America/New_York" });
