@@ -2077,7 +2077,8 @@ async function comboQuoteLog15() {
   try {
     const j = await send("GET", "/multivariate_event_collections?limit=200"), list = j.multivariate_contracts || j.collections || j.multivariate_event_collections || [];
     console.log("COMBO-COLL " + JSON.stringify({ keys: Object.keys(j), n: list.length, tickers: list.map((c) => c.collection_ticker || c.ticker).slice(0, 25) }));
-    for (const c of list) { const t = JSON.stringify(c); if (/15M/.test(t) && /(KXBTC|KXSOL|KXETH)/.test(t)) { coll = c.collection_ticker || c.ticker; console.log("COMBO-COLL pick " + coll + " " + t.slice(0, 700)); break; } }
+    // only a collection where every leg must win (no allowed misses)
+    for (const c of list) { const t = JSON.stringify(c); if (Number(c.allowed_leg_misses || 0) === 0 && /15M/.test(t) && /(KXBTC|KXSOL|KXETH)/.test(t)) { coll = c.collection_ticker || c.ticker; console.log("COMBO-COLL pick " + coll + " " + t.slice(0, 700)); break; } }
     if (!coll && list[0]) console.log("COMBO-COLL sample " + JSON.stringify(list[0]).slice(0, 700));
   } catch (e) { console.log("COMBO-COLL failed " + short(e)); }
   if (!coll) { console.log("COMBO-QUOTE stopped: no collection with 15-minute crypto markets found"); return; }
