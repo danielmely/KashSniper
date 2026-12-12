@@ -954,6 +954,12 @@ app.post("/api/admin/kcombo/bots", users.requireOwner, wrap(async (req, res) => 
     const live = b.mode === "live"; if (live && !b.liveOk) throw new Error("Confirm live betting first.");
     if (L.length >= 12) throw new Error("Too many combo bots. Delete one first.");
     L.push({ id: "cb" + Date.now().toString(36), uid: req.uid, name: String(b.name || "Combo bot").slice(0, 40), mode: live ? "live" : "paper", on: true, rule, maxExtra: Math.max(0, Math.min(50, Number(b.maxExtra) || 3)), dailyCap: Math.max(1, Math.min(500, Number(b.dailyCap) || 20)), created: Date.now(), bets: [], fired: {}, spent: {}, skips: 0 });
+  } else if (b.action === "update") {
+    const i = L.findIndex((x) => x.id === b.id); if (i < 0) throw new Error("No such bot."); const o = L[i], rule = cbClean({ ...o.rule, ...(b.rule || {}) });
+    if (rule.coins.length < rule.n) throw new Error("Pick at least " + rule.n + " coins.");
+    o.rule = rule; if (b.name != null) o.name = String(b.name || o.name).slice(0, 40);
+    if (b.maxExtra != null && b.maxExtra !== "") o.maxExtra = Math.max(0, Math.min(50, Number(b.maxExtra) || 0));
+    if (b.dailyCap != null && b.dailyCap !== "") o.dailyCap = Math.max(1, Math.min(500, Number(b.dailyCap) || 20));
   } else { const i = L.findIndex((x) => x.id === b.id); if (i < 0) throw new Error("No such bot."); if (b.action === "toggle") { if (!L[i].on && L[i].mode === "live" && !b.liveOk) throw new Error("Confirm live betting first."); L[i].on = !L[i].on; } else if (b.action === "delete") L.splice(i, 1); }
   cbSave(); res.json({ ok: true });
 }));
