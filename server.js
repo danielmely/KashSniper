@@ -173,6 +173,31 @@ app.get("/api/admin/kcombo", users.requireOwner, (req, res) => {
 });
 // Back test for a market combo (admin): buy the combo at the multiplied price k minutes before close in every past market where the chosen coins all closed together, hold to the end.
 // markup = extra % on the multiplied price (a stand-in for the market makers' margin); the fee uses the same formula as one contract at the combined price. near=1 keeps only markets priced within 8¢ of px (live prices).
+// Late parlay study: at k minutes left, take the N surest 15-minute outcomes across coins (each at or above T cents) as one combo and hold to the end.
+async function parlayStudy16() {
+  const t0 = Date.now(), coins = ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"], by = new Map();
+  for (const c of coins) for (const s of samplesWith(c) || []) { let o = by.get(s.close); if (!o) by.set(s.close, (o = [])); o.push(s); }
+  const closes = [...by.keys()].sort((a, b) => a - b), nowS = Date.now() / 1000, wins = { y365: [nowS - 365 * 86400, nowS + 1], d180: [nowS - 180 * 86400, nowS + 1], older: [nowS - 365 * 86400, nowS - 182 * 86400] };
+  const rows = [];
+  for (const k of [1, 2, 3, 4]) for (const T of [80, 85, 90, 93, 95]) for (const N of [1, 2, 3, 4, 5, 6]) {
+    const ev = [];
+    for (const cl of closes) {
+      const lg = []; for (const s of by.get(cl)) { const y = s.p && s.p[k]; if (y == null || y === hist.MISSING || y <= 0 || y >= 100) continue; const fav = y >= 50, px = fav ? y : 100 - y; if (px >= T && px <= 99) lg.push({ px, win: fav ? !!s.won : !s.won }); }
+      if (lg.length < N) continue; lg.sort((a, b) => b.px - a.px); const u = lg.slice(0, N);
+      ev.push({ close: cl, p: u.reduce((a, x) => a * x.px / 100, 1) * 100, win: u.every((x) => x.win) });
+    }
+    const one = (w, mk) => { let n = 0, wn = 0, usd = 0, risk = 0; for (const e of ev) { if (e.close < w[0] || e.close > w[1]) continue; const c = e.p * (1 + mk / 100) + 1; if (!(c >= 1 && c < 99)) continue; const cost = c + strat.feeC(c); n++; risk += cost; if (e.win) { wn++; usd += 100 - cost; } else usd -= cost; } return { n, win: n ? Math.round(wn / n * 1000) / 10 : 0, roi: risk ? Math.round(usd / risk * 1000) / 10 : null }; };
+    for (const mk of [0, 3, 6]) rows.push({ k, T, N, mk, y: one(wins.y365, mk), h: one(wins.d180, mk), o: one(wins.older, mk) });
+    await new Promise((r) => setImmediate(r));
+  }
+  console.log("PARLAY " + JSON.stringify({ closes: closes.length, rows: rows.length, secs: Math.round((Date.now() - t0) / 1000) }));
+  const good = rows.filter((r) => r.y.n >= 100 && r.y.roi > 0 && r.h.roi > 0 && r.o.roi > 0).sort((a, b) => Math.min(b.h.roi, b.o.roi) - Math.min(a.h.roi, a.o.roi));
+  console.log("PARLAY-GOOD " + JSON.stringify({ n: good.length, of: rows.length }));
+  for (const r of good.slice(0, 15)) console.log("PARLAY-ROW " + JSON.stringify(r));
+  for (const N of [1, 2, 3, 4, 5, 6]) { const g = rows.filter((r) => r.N === N && r.mk === 0 && r.y.n >= 100), b = g.sort((x, y) => y.y.roi - x.y.roi)[0]; console.log("PARLAY-BYN " + JSON.stringify({ N, cfgs: g.length, avgRoi: g.length ? Math.round(g.reduce((a, r) => a + r.y.roi, 0) / g.length * 10) / 10 : null, best: b || null })); }
+  console.log("PARLAY-DONE");
+}
+{ const flag = path.join(process.env.DATA_DIR || "./data", "parlay-v16.done"); const t = setTimeout(() => { if (fs.existsSync(flag)) return; try { fs.writeFileSync(flag, "1"); } catch {} parlayStudy16().catch((e) => console.log("PARLAY failed " + e.message)); }, 130000); if (t.unref) t.unref(); }
 app.get("/api/admin/kcombo/test", users.requireOwner, (req, res) => {
   const legs = String(req.query.legs || "").split(",").map((x) => x.split(":")).filter((x) => ["BTC", "ETH", "SOL", "XRP", "DOGE", "NEAR"].includes(x[0]) && ["yes", "no"].includes(x[1])).slice(0, 6);
   if (legs.length < 2 || new Set(legs.map((l) => l[0])).size !== legs.length) return res.status(400).json({ error: "Pick 2 or more different markets." });
