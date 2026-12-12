@@ -2045,7 +2045,8 @@ if (process.argv[1]?.endsWith("server.js")) {
   setInterval(() => { for (const c of lives.values()) c.tick().catch(() => {}); }, 15000);
   setTimeout(() => { streakTick().catch(() => {}); setInterval(() => streakTick().catch(() => {}), 30000); }, 20000); // keep the newest 15-minute results fresh (for streak bets) and send streak alerts
   setInterval(() => { for (const c of lives.values()) c.warm().catch(() => {}); }, 5000); // armed accounts: keep balance/open money fresh in memory and the Kalshi connection warm // finish "end session" requests once the open trade has settled
-  const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); setTimeout(keeper, 15 * 60000); setInterval(keeper, 3 * 3600000); };
+  const startKeeper = () => { if (!hist.state.finished && hist.state.status !== "done") return setTimeout(startKeeper, 30000); const nextRun = () => { const f = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", hour12: false, hour: "numeric", minute: "numeric", second: "numeric" }).formatToParts(new Date()), g = (t) => Number((f.find((x) => x.type === t) || {}).value) % 24, sec = g("hour") * 3600 + g("minute") * 60 + g("second"); let d = 23 * 3600 - sec; if (d <= 5) d += 86400; return d * 1000; }; // daily at 11 pm Eastern, while most people sleep
+    const sched = () => { const t = setTimeout(() => { keeper().catch(() => {}); sched(); }, nextRun()); if (t.unref) t.unref(); }; sched(); };
   setTimeout(startKeeper, 20000);
   setTimeout(alertLoop, 30000);
   { const cl = ["BTC", ...ALT].filter((c) => hist.COINS[c] && /^[A-Z]+-USD$/.test(hist.COINS[c].product || "")); screener.start({ products: Object.fromEntries(cl.map((c) => [c, hist.COINS[c].product])), series: Object.fromEntries(cl.map((c) => [c, hist.COINS[c].series])), samples: (c) => hist.samplesFor(c), notify: (sg) => ownerTg(screener.message(sg)) }); }
